@@ -52,7 +52,7 @@ fun CreditsScreen(
     val density = LocalDensity.current
     val scrollState = rememberScrollState()
 
-    var durationMs by remember { mutableIntStateOf(0) }
+    var durationMs by remember { mutableIntStateOf(DEFAULT_CREDITS_DURATION_MS) }
     var viewportPx by remember { mutableIntStateOf(0) }
 
     val hasExited = remember { mutableStateOf(false) }
@@ -71,14 +71,17 @@ fun CreditsScreen(
 
     DisposableEffect(player) {
         player?.let {
-            durationMs = it.duration.coerceAtLeast(20_000)
+            val trackMs = runCatching { it.duration }.getOrDefault(0)
+            if (trackMs > 0) {
+                durationMs = trackMs.coerceAtLeast(MIN_CREDITS_DURATION_MS)
+            }
             it.setOnCompletionListener { safeExit() }
-            it.start()
+            runCatching { it.start() }
         }
         onDispose {
             player?.let {
                 runCatching { if (it.isPlaying) it.stop() }
-                it.release()
+                runCatching { it.release() }
             }
         }
     }
@@ -86,9 +89,12 @@ fun CreditsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) {
-                player?.let { runCatching { if (it.isPlaying) it.pause() } }
-                safeExit()
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> player?.let { runCatching { if (it.isPlaying) it.pause() } }
+                Lifecycle.Event.ON_RESUME -> player?.let {
+                    if (!hasExited.value) runCatching { if (!it.isPlaying) it.start() }
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -123,10 +129,10 @@ fun CreditsScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(scrollState, enabled = false),
+                .verticalScroll(scrollState, enabled = true),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height(with(density) { viewportPx.toDp() }))
+            Spacer(Modifier.height(48.dp))
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -200,10 +206,13 @@ fun CreditsScreen(
                 textAlign = TextAlign.Center,
             )
 
-            Spacer(Modifier.height(with(density) { viewportPx.toDp() }))
+            Spacer(Modifier.height(96.dp))
         }
     }
 }
+
+private const val DEFAULT_CREDITS_DURATION_MS = 45_000
+private const val MIN_CREDITS_DURATION_MS = 20_000
 
 private data class CreditsBlock(val title: String, val lines: List<String>)
 

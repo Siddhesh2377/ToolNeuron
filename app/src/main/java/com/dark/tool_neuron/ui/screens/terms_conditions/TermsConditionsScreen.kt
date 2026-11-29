@@ -44,12 +44,13 @@ private val PARAGRAPHS = listOf(
 fun TermsConditionsScreen(
     innerPadding: PaddingValues,
     onAccept: () -> Unit,
+    allowBack: Boolean = false,
 ) {
     val dimens = LocalDimens.current
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { delay(80); visible = true }
 
-    BackHandler(enabled = true) { }
+    BackHandler(enabled = !allowBack) { }
 
     Column(
         modifier = Modifier

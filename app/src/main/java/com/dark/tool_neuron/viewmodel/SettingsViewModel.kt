@@ -598,7 +598,7 @@ class SettingsViewModel @Inject constructor(
                         }
                         is VerifyResult.LockedOut -> {
                             _dialog.value = null
-                            _snackbar.value = "Too many tries — locked until ${outcome.retryAtMs}"
+                            _snackbar.value = formatLockoutRemaining(outcome.retryAtMs)
                         }
                         VerifyResult.Wiped -> {
                             _dialog.value = null
@@ -709,4 +709,23 @@ class SettingsViewModel @Inject constructor(
             ID_DEFAULT_STT,
         )
     }
+}
+
+internal fun formatLockoutRemaining(
+    retryAtMs: Long,
+    nowMs: Long = System.currentTimeMillis(),
+): String {
+    val remainingSec = ((retryAtMs - nowMs) + 999L) / 1000L
+    if (remainingSec <= 0L) return "Too many tries — please try again now"
+    val hours = remainingSec / 3600L
+    val minutes = (remainingSec % 3600L) / 60L
+    val seconds = remainingSec % 60L
+    val duration = when {
+        hours > 0L && minutes > 0L -> "${hours}h ${minutes}m"
+        hours > 0L -> "${hours}h"
+        minutes > 0L && seconds > 0L -> "${minutes}m ${seconds}s"
+        minutes > 0L -> "${minutes}m"
+        else -> "${seconds}s"
+    }
+    return "Too many tries — try again in $duration"
 }
