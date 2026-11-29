@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.dark.tool_neuron.model.ModelConfig
+import com.dark.tool_neuron.model.ModelConfigDefaults
 import com.dark.tool_neuron.model.ModelInfo
 import com.dark.tool_neuron.model.enums.ProviderType
 import com.dark.tool_neuron.ui.components.ActionButton
@@ -68,41 +69,49 @@ fun ModelConfigScreen(
     }
 
     // Loading
-    var contextSize by remember { mutableIntStateOf(loadingJson.optInt("contextSize", 4096)) }
-    var threadMode by remember { mutableIntStateOf(loadingJson.optInt("threadMode", 0)) }
-    var flashAttn by remember { mutableStateOf(loadingJson.optBoolean("flashAttn", false)) }
-    var cacheTypeK by remember { mutableStateOf(loadingJson.optString("cacheTypeK", "q8_0")) }
-    var cacheTypeV by remember { mutableStateOf(loadingJson.optString("cacheTypeV", "q8_0")) }
+    var contextSize by remember { mutableIntStateOf(loadingJson.optInt("contextSize", ModelConfigDefaults.CONTEXT_SIZE)) }
+    var threadMode by remember { mutableIntStateOf(loadingJson.optInt("threadMode", ModelConfigDefaults.THREAD_MODE)) }
+    var threads by remember { mutableIntStateOf(loadingJson.optInt("threads", ModelConfigDefaults.THREADS)) }
+    var batchSize by remember { mutableIntStateOf(loadingJson.optInt("batchSize", ModelConfigDefaults.BATCH_SIZE)) }
+    var flashAttn by remember { mutableStateOf(loadingJson.optBoolean("flashAttn", ModelConfigDefaults.FLASH_ATTN)) }
+    var useMmap by remember { mutableStateOf(loadingJson.optBoolean("useMmap", ModelConfigDefaults.USE_MMAP)) }
+    var useMlock by remember { mutableStateOf(loadingJson.optBoolean("useMlock", ModelConfigDefaults.USE_MLOCK)) }
+    var opOffload by remember { mutableStateOf(loadingJson.optBoolean("opOffload", ModelConfigDefaults.OP_OFFLOAD)) }
+    var autoThermalMode by remember { mutableStateOf(loadingJson.optBoolean("autoThermalMode", ModelConfigDefaults.AUTO_THERMAL_MODE)) }
+    var cacheTypeK by remember { mutableStateOf(loadingJson.optString("cacheTypeK", ModelConfigDefaults.CACHE_TYPE_K)) }
+    var cacheTypeV by remember { mutableStateOf(loadingJson.optString("cacheTypeV", ModelConfigDefaults.CACHE_TYPE_V)) }
 
     // Sampling — basic
-    var temperature by remember { mutableFloatStateOf(inferenceJson.optDouble("temperature", 0.7).toFloat()) }
-    var topK by remember { mutableIntStateOf(inferenceJson.optInt("topK", 40)) }
-    var topP by remember { mutableFloatStateOf(inferenceJson.optDouble("topP", 0.9).toFloat()) }
-    var minP by remember { mutableFloatStateOf(inferenceJson.optDouble("minP", 0.05).toFloat()) }
-    var repeatPenalty by remember { mutableFloatStateOf(inferenceJson.optDouble("repeatPenalty", 1.1).toFloat()) }
-    var maxTokens by remember { mutableIntStateOf(inferenceJson.optInt("maxTokens", 2048)) }
-    var seed by remember { mutableStateOf(inferenceJson.optInt("seed", -1).toString()) }
+    var temperature by remember { mutableFloatStateOf(inferenceJson.optDouble("temperature", ModelConfigDefaults.TEMPERATURE.toDouble()).toFloat()) }
+    var topK by remember { mutableIntStateOf(inferenceJson.optInt("topK", ModelConfigDefaults.TOP_K)) }
+    var topP by remember { mutableFloatStateOf(inferenceJson.optDouble("topP", ModelConfigDefaults.TOP_P.toDouble()).toFloat()) }
+    var minP by remember { mutableFloatStateOf(inferenceJson.optDouble("minP", ModelConfigDefaults.MIN_P.toDouble()).toFloat()) }
+    var repeatPenalty by remember { mutableFloatStateOf(inferenceJson.optDouble("repeatPenalty", ModelConfigDefaults.REPEAT_PENALTY.toDouble()).toFloat()) }
+    var maxTokens by remember { mutableIntStateOf(inferenceJson.optInt("maxTokens", ModelConfigDefaults.MAX_TOKENS)) }
+    var seed by remember { mutableStateOf(inferenceJson.optInt("seed", ModelConfigDefaults.SEED).toString()) }
 
     // Prompt
     var systemPrompt by remember { mutableStateOf(inferenceJson.optString("systemPrompt", "")) }
+    var chatTemplate by remember { mutableStateOf(inferenceJson.optString("chatTemplate", "")) }
 
     // Sampling — advanced
-    var mirostat by remember { mutableIntStateOf(inferenceJson.optInt("mirostat", 0)) }
-    var mirostatTau by remember { mutableFloatStateOf(inferenceJson.optDouble("mirostatTau", 5.0).toFloat()) }
-    var mirostatEta by remember { mutableFloatStateOf(inferenceJson.optDouble("mirostatEta", 0.1).toFloat()) }
-    var frequencyPenalty by remember { mutableFloatStateOf(inferenceJson.optDouble("frequencyPenalty", 0.0).toFloat()) }
-    var presencePenalty by remember { mutableFloatStateOf(inferenceJson.optDouble("presencePenalty", 0.0).toFloat()) }
-    var penaltyLastN by remember { mutableIntStateOf(inferenceJson.optInt("penaltyLastN", 64)) }
-    var dryMultiplier by remember { mutableFloatStateOf(inferenceJson.optDouble("dryMultiplier", 0.0).toFloat()) }
-    var dryBase by remember { mutableFloatStateOf(inferenceJson.optDouble("dryBase", 1.75).toFloat()) }
-    var dryAllowedLength by remember { mutableIntStateOf(inferenceJson.optInt("dryAllowedLength", 2)) }
-    var xtcProbability by remember { mutableFloatStateOf(inferenceJson.optDouble("xtcProbability", 0.0).toFloat()) }
-    var xtcThreshold by remember { mutableFloatStateOf(inferenceJson.optDouble("xtcThreshold", 0.1).toFloat()) }
+    var mirostat by remember { mutableIntStateOf(inferenceJson.optInt("mirostat", ModelConfigDefaults.MIROSTAT)) }
+    var mirostatTau by remember { mutableFloatStateOf(inferenceJson.optDouble("mirostatTau", ModelConfigDefaults.MIROSTAT_TAU.toDouble()).toFloat()) }
+    var mirostatEta by remember { mutableFloatStateOf(inferenceJson.optDouble("mirostatEta", ModelConfigDefaults.MIROSTAT_ETA.toDouble()).toFloat()) }
+    var frequencyPenalty by remember { mutableFloatStateOf(inferenceJson.optDouble("frequencyPenalty", ModelConfigDefaults.FREQUENCY_PENALTY.toDouble()).toFloat()) }
+    var presencePenalty by remember { mutableFloatStateOf(inferenceJson.optDouble("presencePenalty", ModelConfigDefaults.PRESENCE_PENALTY.toDouble()).toFloat()) }
+    var penaltyLastN by remember { mutableIntStateOf(inferenceJson.optInt("penaltyLastN", ModelConfigDefaults.PENALTY_LAST_N)) }
+    var dryMultiplier by remember { mutableFloatStateOf(inferenceJson.optDouble("dryMultiplier", ModelConfigDefaults.DRY_MULTIPLIER.toDouble()).toFloat()) }
+    var dryBase by remember { mutableFloatStateOf(inferenceJson.optDouble("dryBase", ModelConfigDefaults.DRY_BASE.toDouble()).toFloat()) }
+    var dryAllowedLength by remember { mutableIntStateOf(inferenceJson.optInt("dryAllowedLength", ModelConfigDefaults.DRY_ALLOWED_LENGTH)) }
+    var dryPenaltyLastN by remember { mutableIntStateOf(inferenceJson.optInt("dryPenaltyLastN", ModelConfigDefaults.DRY_PENALTY_LAST_N)) }
+    var xtcProbability by remember { mutableFloatStateOf(inferenceJson.optDouble("xtcProbability", ModelConfigDefaults.XTC_PROBABILITY.toDouble()).toFloat()) }
+    var xtcThreshold by remember { mutableFloatStateOf(inferenceJson.optDouble("xtcThreshold", ModelConfigDefaults.XTC_THRESHOLD.toDouble()).toFloat()) }
 
     // Memory (KV)
-    var kvWindow by remember { mutableIntStateOf(inferenceJson.optInt("kvWindow", 0)) }
-    var kvSink by remember { mutableIntStateOf(inferenceJson.optInt("kvSink", 4)) }
-    var kvEvictAtFull by remember { mutableStateOf(inferenceJson.optBoolean("kvEvictAtFull", true)) }
+    var kvWindow by remember { mutableIntStateOf(inferenceJson.optInt("kvWindow", ModelConfigDefaults.KV_WINDOW)) }
+    var kvSink by remember { mutableIntStateOf(inferenceJson.optInt("kvSink", ModelConfigDefaults.KV_SINK)) }
+    var kvEvictAtFull by remember { mutableStateOf(inferenceJson.optBoolean("kvEvictAtFull", ModelConfigDefaults.KV_EVICT_AT_FULL)) }
 
     // TTS / STT / Embedding
     var ttsThreads by remember { mutableIntStateOf(loadingJson.optInt("numThreads", 2)) }
@@ -120,20 +129,46 @@ fun ModelConfigScreen(
     }
 
     // Section toggles
+    var showAdvancedLoading by remember { mutableStateOf(false) }
     var showAdvancedSampling by remember { mutableStateOf(false) }
     var showMemory by remember { mutableStateOf(false) }
 
     fun resetToDefaults() {
-        contextSize = 4096; threadMode = 0; flashAttn = false
-        cacheTypeK = "q8_0"; cacheTypeV = "q8_0"
-        temperature = 0.7f; topK = 40; topP = 0.9f; minP = 0.05f
-        repeatPenalty = 1.1f; maxTokens = 2048; seed = "-1"
+        contextSize = ModelConfigDefaults.CONTEXT_SIZE
+        threadMode = ModelConfigDefaults.THREAD_MODE
+        threads = ModelConfigDefaults.THREADS
+        batchSize = ModelConfigDefaults.BATCH_SIZE
+        flashAttn = ModelConfigDefaults.FLASH_ATTN
+        useMmap = ModelConfigDefaults.USE_MMAP
+        useMlock = ModelConfigDefaults.USE_MLOCK
+        opOffload = ModelConfigDefaults.OP_OFFLOAD
+        autoThermalMode = ModelConfigDefaults.AUTO_THERMAL_MODE
+        cacheTypeK = ModelConfigDefaults.CACHE_TYPE_K
+        cacheTypeV = ModelConfigDefaults.CACHE_TYPE_V
+        temperature = ModelConfigDefaults.TEMPERATURE
+        topK = ModelConfigDefaults.TOP_K
+        topP = ModelConfigDefaults.TOP_P
+        minP = ModelConfigDefaults.MIN_P
+        repeatPenalty = ModelConfigDefaults.REPEAT_PENALTY
+        maxTokens = ModelConfigDefaults.MAX_TOKENS
+        seed = ModelConfigDefaults.SEED.toString()
         systemPrompt = ""
-        mirostat = 0; mirostatTau = 5f; mirostatEta = 0.1f
-        frequencyPenalty = 0f; presencePenalty = 0f; penaltyLastN = 64
-        dryMultiplier = 0f; dryBase = 1.75f; dryAllowedLength = 2
-        xtcProbability = 0f; xtcThreshold = 0.1f
-        kvWindow = 0; kvSink = 4; kvEvictAtFull = true
+        chatTemplate = ""
+        mirostat = ModelConfigDefaults.MIROSTAT
+        mirostatTau = ModelConfigDefaults.MIROSTAT_TAU
+        mirostatEta = ModelConfigDefaults.MIROSTAT_ETA
+        frequencyPenalty = ModelConfigDefaults.FREQUENCY_PENALTY
+        presencePenalty = ModelConfigDefaults.PRESENCE_PENALTY
+        penaltyLastN = ModelConfigDefaults.PENALTY_LAST_N
+        dryMultiplier = ModelConfigDefaults.DRY_MULTIPLIER
+        dryBase = ModelConfigDefaults.DRY_BASE
+        dryAllowedLength = ModelConfigDefaults.DRY_ALLOWED_LENGTH
+        dryPenaltyLastN = ModelConfigDefaults.DRY_PENALTY_LAST_N
+        xtcProbability = ModelConfigDefaults.XTC_PROBABILITY
+        xtcThreshold = ModelConfigDefaults.XTC_THRESHOLD
+        kvWindow = ModelConfigDefaults.KV_WINDOW
+        kvSink = ModelConfigDefaults.KV_SINK
+        kvEvictAtFull = ModelConfigDefaults.KV_EVICT_AT_FULL
     }
 
     fun buildConfig(): ModelConfig {
@@ -143,7 +178,13 @@ fun ModelConfigScreen(
             ProviderType.GGUF -> {
                 loading.put("contextSize", contextSize)
                 loading.put("threadMode", threadMode)
+                loading.put("threads", threads)
+                loading.put("batchSize", batchSize)
                 loading.put("flashAttn", flashAttn)
+                loading.put("useMmap", useMmap)
+                loading.put("useMlock", useMlock)
+                loading.put("opOffload", opOffload)
+                loading.put("autoThermalMode", autoThermalMode)
                 loading.put("cacheTypeK", cacheTypeK)
                 loading.put("cacheTypeV", cacheTypeV)
                 if (isVlmBase && selectedProjector.isNotBlank()) {
@@ -156,8 +197,9 @@ fun ModelConfigScreen(
                 inference.put("minP", minP)
                 inference.put("repeatPenalty", repeatPenalty)
                 inference.put("maxTokens", maxTokens)
-                inference.put("seed", seed.toIntOrNull() ?: -1)
+                inference.put("seed", seed.toIntOrNull() ?: ModelConfigDefaults.SEED)
                 if (systemPrompt.isNotBlank()) inference.put("systemPrompt", systemPrompt)
+                if (chatTemplate.isNotBlank()) inference.put("chatTemplate", chatTemplate)
 
                 if (mirostat != 0) {
                     inference.put("mirostat", mirostat)
@@ -171,6 +213,7 @@ fun ModelConfigScreen(
                     inference.put("dryMultiplier", dryMultiplier)
                     inference.put("dryBase", dryBase)
                     inference.put("dryAllowedLength", dryAllowedLength)
+                    inference.put("dryPenaltyLastN", dryPenaltyLastN)
                 }
                 if (xtcProbability > 0f) {
                     inference.put("xtcProbability", xtcProbability)
@@ -325,6 +368,64 @@ fun ModelConfigScreen(
                         }
                     }
 
+                    item {
+                        SectionToggle(
+                            title = "Loading — Advanced (llama.cpp)",
+                            expanded = showAdvancedLoading,
+                            onToggle = { showAdvancedLoading = !showAdvancedLoading },
+                        )
+                    }
+                    item {
+                        AnimatedVisibility(visible = showAdvancedLoading) {
+                            StandardCard(title = "Runtime & Compatibility") {
+                                Column(verticalArrangement = Arrangement.spacedBy(dimens.spacingMd)) {
+                                    ConfigSlider(
+                                        label = "Batch Size",
+                                        value = batchSize.toFloat(),
+                                        onValueChange = { batchSize = it.roundToInt() },
+                                        valueRange = 128f..2048f,
+                                        steps = ((2048 - 128) / 128) - 1,
+                                        valueDisplay = batchSize.toString(),
+                                        explanation = "Prompt tokens processed per pass. 512 is balanced; lower to 256 if large prompts stall or OOM.",
+                                    )
+                                    ConfigSlider(
+                                        label = "Manual Threads",
+                                        value = threads.toFloat(),
+                                        onValueChange = { threads = it.roundToInt() },
+                                        valueRange = 0f..16f,
+                                        steps = 15,
+                                        valueDisplay = if (threads == 0) "Auto" else threads.toString(),
+                                        explanation = "0 lets Thread Mode pick CPU cores automatically. Set a fixed count only if auto-tuning misbehaves.",
+                                    )
+                                    ConfigSwitch(
+                                        label = "Memory Map (mmap)",
+                                        checked = useMmap,
+                                        onCheckedChange = { useMmap = it },
+                                        explanation = "Loads weights directly from storage pages for fast startup. Turn OFF if a model fails to load or hangs on Android SAF/FUSE storage.",
+                                    )
+                                    ConfigSwitch(
+                                        label = "Lock in RAM (mlock)",
+                                        checked = useMlock,
+                                        onCheckedChange = { useMlock = it },
+                                        explanation = "Prevents the OS from evicting model pages. Leave OFF on most phones unless you have ample RAM.",
+                                    )
+                                    ConfigSwitch(
+                                        label = "Backend Op Offload",
+                                        checked = opOffload,
+                                        onCheckedChange = { opOffload = it },
+                                        explanation = "Allow llama.cpp to offload supported operations to hardware backends. Turn OFF if a model produces garbage or stalls.",
+                                    )
+                                    ConfigSwitch(
+                                        label = "Thermal Auto-Throttling",
+                                        checked = autoThermalMode,
+                                        onCheckedChange = { autoThermalMode = it },
+                                        explanation = "Automatically steps down thread count when the phone heats up during long generations.",
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (isVlmBase) {
                         item {
                             StandardCard(title = "Projector (VLM)") {
@@ -395,6 +496,16 @@ fun ModelConfigScreen(
                                     explanation = "The model's hidden instructions. Sets its job and personality. " +
                                         "Example: \"You are a friendly tutor who explains things simply.\" " +
                                         "If left blank, the model has no anchor and tends to make stuff up.",
+                                )
+                                ConfigTextField(
+                                    label = "Chat Template Override",
+                                    value = chatTemplate,
+                                    onValueChange = { chatTemplate = it },
+                                    placeholder = "Leave blank to use GGUF embedded template",
+                                    singleLine = false,
+                                    minLines = 2,
+                                    maxLines = 6,
+                                    explanation = "Optional Jinja/chat template override. Leave blank normally; useful if a modern GGUF (e.g. Qwen3, Gemma 4, DeepSeek) loops or ignores stop tokens.",
                                 )
                             }
                         }
@@ -570,6 +681,18 @@ fun ModelConfigScreen(
                                             valueDisplay = dryAllowedLength.toString(),
                                             explanation = "Repeats this many tokens are still OK. " +
                                                 "Example: 2 = 'the cat the cat' is fine, but 'the cat the cat the cat' gets punished.",
+                                        )
+                                        ConfigSlider(
+                                            label = "DRY Penalty Window",
+                                            value = dryPenaltyLastN.coerceAtLeast(0).toFloat(),
+                                            onValueChange = { v ->
+                                                val rounded = v.roundToInt()
+                                                dryPenaltyLastN = if (rounded == 0) -1 else rounded
+                                            },
+                                            valueRange = 0f..2048f,
+                                            steps = 31,
+                                            valueDisplay = if (dryPenaltyLastN <= 0) "Full context" else dryPenaltyLastN.toString(),
+                                            explanation = "How many recent tokens DRY scans for repetition loops. Full context (-1) is the default.",
                                         )
                                     }
                                     ConfigSlider(
