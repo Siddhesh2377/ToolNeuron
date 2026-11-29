@@ -122,6 +122,7 @@ fun TNavigation(
             TermsConditionsScreen(
                 innerPadding = innerPadding,
                 onAccept = {},
+                allowBack = navController.previousBackStackEntry != null,
             )
         }
         composable(NavScreens.DevNotes.route) {
