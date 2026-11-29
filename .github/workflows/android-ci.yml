@@ -74,7 +74,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
@@ -87,14 +87,14 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq ninja-build perl golang-go
 
-      - name: Install Android SDK, Build-Tools 36, NDK 28.2 & CMake 3.22
+      - name: Install Android SDK, Build-Tools 36, NDK 28.2 & CMake 3.31.4
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platforms;android-37.0" \
             "build-tools;36.0.0" \
             "ndk;28.2.13676358" \
-            "cmake;3.22.1"
+            "cmake;3.31.4"
 
       - name: Read app version metadata
         id: version
