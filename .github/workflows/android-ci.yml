@@ -45,7 +45,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
@@ -54,7 +54,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run :app debug unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --no-daemon -I .github/gradle/maven-mirror.init.gradle
 
       - name: Upload unit test report on failure
         if: failure()
@@ -127,7 +127,7 @@ jobs:
           fi
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: ./gradlew :app:assembleDebug --no-daemon -I .github/gradle/maven-mirror.init.gradle
 
       - name: Build Signed Release APK (using single persistent keystore)
         if: steps.signing.outputs.enabled == 'true'
@@ -136,7 +136,7 @@ jobs:
           TN_KEYSTORE_PASSWORD: ${{ secrets.TN_KEYSTORE_PASSWORD }}
           TN_KEY_ALIAS: ${{ secrets.TN_KEY_ALIAS }}
           TN_KEY_PASSWORD: ${{ secrets.TN_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --no-daemon
+        run: ./gradlew :app:assembleRelease --no-daemon -I .github/gradle/maven-mirror.init.gradle
 
       - name: Collect APKs, verify signature & compute SHA-256 checksums
         id: dist

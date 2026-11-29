@@ -1,0 +1,32 @@
+// Redirects repo.maven.apache.org to Google's official Maven Central mirror on CI
+// runners to avoid intermittent HTTP 429 rate-limit failures on shared cloud IPs.
+beforeSettings { settings ->
+    settings.pluginManagement {
+        repositories.all { repo ->
+            if (repo instanceof MavenArtifactRepository && repo.url.toString().contains("repo.maven.apache.org")) {
+                repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2/")
+            }
+        }
+    }
+    settings.dependencyResolutionManagement {
+        repositories.all { repo ->
+            if (repo instanceof MavenArtifactRepository && repo.url.toString().contains("repo.maven.apache.org")) {
+                repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2/")
+            }
+        }
+    }
+}
+allprojects {
+    buildscript {
+        repositories.all { repo ->
+            if (repo instanceof MavenArtifactRepository && repo.url.toString().contains("repo.maven.apache.org")) {
+                repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2/")
+            }
+        }
+    }
+    repositories.all { repo ->
+        if (repo instanceof MavenArtifactRepository && repo.url.toString().contains("repo.maven.apache.org")) {
+            repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2/")
+        }
+    }
+}
