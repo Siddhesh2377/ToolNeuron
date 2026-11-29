@@ -713,14 +713,8 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    private fun parseWebSearchInput(text: String): String? {
-        if (text.startsWith("/search", ignoreCase = true)) {
-            val q = text.removePrefix("/search").removePrefix("/SEARCH").trim()
-            return q.ifBlank { null }
-        }
-        if (_webSearchEnabled.value) return text
-        return null
-    }
+    private fun parseWebSearchInput(text: String): String? =
+        parseWebSearchCommand(text, _webSearchEnabled.value)
 
     private fun startWebSearch(active: ModelInfo, userQuery: String) {
         if (webSearchActive.value) return
@@ -1113,3 +1107,18 @@ data class CompactionState(
     val tokensIn: Int = 0,
     val fraction: Float = 0f,
 )
+
+private const val SEARCH_PREFIX = "/search"
+
+internal fun parseWebSearchCommand(text: String, webSearchEnabled: Boolean): String? {
+    val trimmed = text.trim()
+    if (trimmed.startsWith(SEARCH_PREFIX, ignoreCase = true)) {
+        val rest = trimmed.substring(SEARCH_PREFIX.length)
+        // Require whitespace or end-of-string after /search so "/searching foo" isn't hijacked.
+        if (rest.isEmpty() || rest[0].isWhitespace()) {
+            return rest.trim().ifBlank { null }
+        }
+    }
+    if (webSearchEnabled) return trimmed.ifBlank { null }
+    return null
+}
