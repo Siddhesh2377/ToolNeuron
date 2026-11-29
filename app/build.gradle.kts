@@ -12,10 +12,14 @@ val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
-val tnKeystorePath: String? = localProps.getProperty("TN_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
-val tnKeystorePassword: String? = localProps.getProperty("TN_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
-val tnKeyAlias: String? = localProps.getProperty("TN_KEY_ALIAS")?.takeIf { it.isNotBlank() }
-val tnKeyPassword: String? = localProps.getProperty("TN_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+fun resolveSigningProp(key: String): String? =
+    localProps.getProperty(key)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(key)?.takeIf { it.isNotBlank() }
+
+val tnKeystorePath: String? = resolveSigningProp("TN_KEYSTORE_PATH")
+val tnKeystorePassword: String? = resolveSigningProp("TN_KEYSTORE_PASSWORD")
+val tnKeyAlias: String? = resolveSigningProp("TN_KEY_ALIAS")
+val tnKeyPassword: String? = resolveSigningProp("TN_KEY_PASSWORD")
 val hasReleaseSigning = tnKeystorePath != null &&
     tnKeystorePassword != null &&
     tnKeyAlias != null &&
