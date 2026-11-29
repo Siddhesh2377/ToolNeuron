@@ -1,0 +1,216 @@
+name: Android CI & APK Build
+
+on:
+  push:
+    branches:
+      - re-write
+      - dev/all-in-one
+      - "fix/**"
+      - "feat/**"
+      - "ci/**"
+      - "test/**"
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - re-write
+      - dev/all-in-one
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: "Publish built APK(s) as a GitHub Release"
+        required: false
+        type: boolean
+        default: false
+      release_tag:
+        description: "Optional release tag (default: dev-<short-sha>)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  unit-tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run :app debug unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Upload unit test report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report
+          path: app/build/reports/tests/testDebugUnitTest/
+          retention-days: 7
+
+  build-apk:
+    name: Build & Sign APKs
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install native build dependencies (BoringSSL / liboqs)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build perl golang-go
+
+      - name: Install Android SDK, Build-Tools 36, NDK 28.2 & CMake 3.22
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37" \
+            "build-tools;36.0.0" \
+            "ndk;28.2.13676358" \
+            "cmake;3.22.1"
+
+      - name: Read app version metadata
+        id: version
+        run: |
+          VER_NAME=$(grep -E '^tn\.versionName=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          VER_CODE=$(grep -E '^tn\.versionCode=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          SHORT_SHA="${GITHUB_SHA::7}"
+          echo "name=${VER_NAME:-3.0}" >> "$GITHUB_OUTPUT"
+          echo "code=${VER_CODE:-31}" >> "$GITHUB_OUTPUT"
+          echo "sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare persistent release keystore (never generates a new key)
+        id: signing
+        env:
+          TN_KEYSTORE_BASE64: ${{ secrets.TN_KEYSTORE_BASE64 }}
+          TN_KEYSTORE_PASSWORD: ${{ secrets.TN_KEYSTORE_PASSWORD }}
+          TN_KEY_ALIAS: ${{ secrets.TN_KEY_ALIAS }}
+          TN_KEY_PASSWORD: ${{ secrets.TN_KEY_PASSWORD }}
+        run: |
+          if [ -n "$TN_KEYSTORE_BASE64" ] && [ -n "$TN_KEYSTORE_PASSWORD" ] && [ -n "$TN_KEY_ALIAS" ] && [ -n "$TN_KEY_PASSWORD" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/tn-release.jks"
+            printf '%s' "$TN_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KEYSTORE_FILE"
+            chmod 600 "$KEYSTORE_FILE"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "path=${KEYSTORE_FILE}" >> "$GITHUB_OUTPUT"
+            echo "Persistent release keystore decoded successfully."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Release signing secrets (TN_KEYSTORE_BASE64, TN_KEYSTORE_PASSWORD, TN_KEY_ALIAS, TN_KEY_PASSWORD) are not configured yet. Skipping signed Release APK to avoid generating throwaway keys; building Debug APK only."
+          fi
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Build Signed Release APK (using single persistent keystore)
+        if: steps.signing.outputs.enabled == 'true'
+        env:
+          TN_KEYSTORE_PATH: ${{ steps.signing.outputs.path }}
+          TN_KEYSTORE_PASSWORD: ${{ secrets.TN_KEYSTORE_PASSWORD }}
+          TN_KEY_ALIAS: ${{ secrets.TN_KEY_ALIAS }}
+          TN_KEY_PASSWORD: ${{ secrets.TN_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Collect APKs, verify signature & compute SHA-256 checksums
+        id: dist
+        run: |
+          mkdir -p dist
+          VER="${{ steps.version.outputs.name }}"
+          SHA="${{ steps.version.outputs.sha }}"
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+
+          DEBUG_SRC=$(find app/build/outputs/apk/debug -maxdepth 2 -name "*.apk" | head -n 1)
+          if [ -n "$DEBUG_SRC" ]; then
+            cp "$DEBUG_SRC" "dist/ToolNeuron-v${VER}-${SHA}-debug.apk"
+          fi
+
+          if [ "${{ steps.signing.outputs.enabled }}" = "true" ]; then
+            RELEASE_SRC=$(find app/build/outputs/apk/release -maxdepth 2 -name "*.apk" ! -name "*-unsigned.apk" | head -n 1)
+            if [ -z "$RELEASE_SRC" ]; then
+              echo "::error::Expected a signed release APK, but none was found."
+              exit 1
+            fi
+            OUT_REL="dist/ToolNeuron-v${VER}-${SHA}-release.apk"
+            cp "$RELEASE_SRC" "$OUT_REL"
+            echo "Verifying persistent release signature..."
+            CERT_INFO=$("$APKSIGNER" verify --print-certs "$OUT_REL")
+            echo "$CERT_INFO"
+            {
+              echo "### Signed Release Certificate"
+              echo '```text'
+              echo "$CERT_INFO"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### Release Signing Not Configured Yet"
+              echo "Set the 4 repository secrets (\`TN_KEYSTORE_BASE64\`, \`TN_KEYSTORE_PASSWORD\`, \`TN_KEY_ALIAS\`, \`TN_KEY_PASSWORD\`) once — see \`.github/CI_AND_SIGNING.md\`. CI intentionally never generates a random key so in-place phone updates always work."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          {
+            echo "### Built APK Artifacts"
+            echo '```text'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/tn-release.jks"
+
+      - name: Upload downloadable APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ToolNeuron-v${{ steps.version.outputs.name }}-${{ steps.version.outputs.sha }}-APKs
+          path: dist/*
+          retention-days: 30
+
+      - name: Publish GitHub Release (on v* tag or manual release trigger)
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          elif [ -n "${{ inputs.release_tag }}" ]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            TAG="dev-${{ steps.version.outputs.sha }}"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "ToolNeuron ${TAG}" \
+              --notes "Automated build from commit \`${GITHUB_SHA}\`. Check \`SHA256SUMS.txt\` to verify integrity." \
+              --prerelease
+          fi
