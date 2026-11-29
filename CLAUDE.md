@@ -10,7 +10,7 @@ Privacy-first, offline-only on-device AI assistant. No Google Play services, no 
 
 In scope: on-device LLM chat, RAG over user documents, VLM, voice (TTS+STT), Remote Server with bundled web UI, HF Explorer, web search, image generation (`:ai_sd`), first-party plugin system, Dynamic Island overlay, Downloads screen. Out of scope: tool calling, Termux integration.
 
-Package `com.dark.tool_neuron` · minSdk 29 · targetSdk 36 · abiFilters `arm64-v8a`, `x86_64`.
+Package `com.dark.tool_neuron` · minSdk 31 · targetSdk 37 · abiFilters `arm64-v8a`, `x86_64`.
 
 ### Modules
 
