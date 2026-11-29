@@ -51,6 +51,8 @@ import com.dark.tool_neuron.service.IGenerationCallback
 import com.dark.tool_neuron.service.IInferenceService
 import com.dark.tool_neuron.service.IModelLoadCallback
 import com.dark.tool_neuron.service.ITnEventCallback
+import com.dark.tool_neuron.model.GgufLoadOptions
+import com.dark.tool_neuron.model.ModelConfigDefaults
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,6 +60,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -65,6 +69,7 @@ import java.nio.ByteOrder
 class InferenceService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val modelLoadMutex = Mutex()
     private val engine = GGMLEngine()
     private val ragEngine = RAGEngine()
     private val ragLock = Any()
@@ -348,52 +353,71 @@ class InferenceService : Service() {
 
         override fun loadModel(modelPath: String, configJson: String, callback: IModelLoadCallback) {
             scope.launch {
-                try {
-                    logDeviceProfile()
-                    val modelSize = File(modelPath).length()
-                    val memAvail = readMemAvailableBytes()
-                    Log.i(TAG, "loadModel path=$modelPath sizeMb=${modelSize / (1024 * 1024)} memAvailMb=${memAvail / (1024 * 1024)}")
-                    ModelMemoryCheck.blockReason(modelSize, readMemTotalBytes())?.let { msg ->
-                        captureKt("loadModel", "path=$modelPath", "InsufficientRam", msg)
-                        safeCallback(callback) { it.onError(msg) }
-                        return@launch
-                    }
-                    if (ModelMemoryCheck.isTight(modelSize, memAvail)) {
-                        Log.w(TAG, "loadModel: free memory is below 1.2x the model size, loading anyway")
-                    }
+                modelLoadMutex.withLock {
+                    try {
+                        logDeviceProfile()
+                        val modelFile = File(modelPath)
+                        if (!modelFile.exists() || !modelFile.isFile) {
+                            val msg = "Model file not found: ${modelFile.name}"
+                            captureKt("loadModel", "path=$modelPath", "ModelLoad", msg)
+                            safeCallback(callback) { it.onError(msg) }
+                            return@withLock
+                        }
+                        val modelSize = modelFile.length()
+                        if (modelSize <= 0L) {
+                            val msg = "Model file is empty or corrupted: ${modelFile.name}"
+                            captureKt("loadModel", "path=$modelPath", "ModelLoad", msg)
+                            safeCallback(callback) { it.onError(msg) }
+                            return@withLock
+                        }
+                        val memAvail = readMemAvailableBytes()
+                        Log.i(TAG, "loadModel path=$modelPath sizeMb=${modelSize / (1024 * 1024)} memAvailMb=${memAvail / (1024 * 1024)}")
+                        ModelMemoryCheck.blockReason(modelSize, readMemTotalBytes())?.let { msg ->
+                            captureKt("loadModel", "path=$modelPath", "InsufficientRam", msg)
+                            safeCallback(callback) { it.onError(msg) }
+                            return@withLock
+                        }
+                        if (ModelMemoryCheck.isTight(modelSize, memAvail)) {
+                            Log.w(TAG, "loadModel: free memory is below 1.2x the model size, loading anyway")
+                        }
 
-                    if (engine.isLoaded) engine.unload()
-                    val config = parseConfig(configJson)
-                    // Stash the user's thread-mode preference BEFORE load so the
-                    // single apply_thread_mode that runs during ctx construction
-                    // picks the right pool. Without this, load would build the
-                    // pool for the default mode (1) and a post-load setThreadMode
-                    // would tear it down and rebuild — wasting ~50 ms per load.
-                    engine.setThreadMode(config.optInt("threadMode", 1))
-                    val success = engine.load(
-                        path = modelPath,
-                        contextSize = config.optInt("contextSize", 4096),
-                        flashAttn = config.optBoolean("flashAttn", true),
-                        cacheTypeK = config.optString("cacheTypeK", "q8_0"),
-                        cacheTypeV = config.optString("cacheTypeV", "q8_0"),
-                    )
-                    if (success) {
-                        applySamplingFromConfig(config)
-                        updateNotification("Model loaded")
-                        safeCallback(callback) { it.onSuccess(engine.getModelInfoJson() ?: "{}") }
-                    } else {
-                        val msg = "Model load returned false"
-                        captureKt("loadModel", "path=$modelPath", "ModelLoad", msg)
-                        safeCallback(callback) { it.onError(msg) }
+                        runCatching { engine.stopGeneration() }
+                        if (engine.isLoaded) engine.unload()
+                        val config = parseConfig(configJson)
+                        val opts = GgufLoadOptions.fromJson(config)
+                        // Pre-set thread mode before load so ctx construction picks the right pool once.
+                        engine.setThreadMode(opts.threadMode)
+                        engine.setAutoMode(opts.autoThermalMode)
+                        val success = engine.load(
+                            path = modelPath,
+                            threads = opts.threads,
+                            contextSize = opts.contextSize,
+                            batchSize = opts.batchSize,
+                            flashAttn = opts.flashAttn,
+                            useMmap = opts.useMmap,
+                            useMlock = opts.useMlock,
+                            cacheTypeK = opts.cacheTypeK,
+                            cacheTypeV = opts.cacheTypeV,
+                            opOffload = opts.opOffload,
+                        )
+                        if (success) {
+                            applySamplingFromConfig(config)
+                            updateNotification("Model loaded")
+                            safeCallback(callback) { it.onSuccess(engine.getModelInfoJson() ?: "{}") }
+                        } else {
+                            val msg = "Model load returned false"
+                            captureKt("loadModel", "path=$modelPath", "ModelLoad", msg)
+                            safeCallback(callback) { it.onError(msg) }
+                        }
+                    } catch (e: OutOfMemoryError) {
+                        try { engine.unload() } catch (_: Throwable) {}
+                        captureKt("loadModel", "path=$modelPath", "OOM",
+                            "JVM out of memory while loading the model. Try a smaller quant or lower Context Size.")
+                        safeCallback(callback) { it.onError("Out of memory") }
+                    } catch (e: Exception) {
+                        captureKt("loadModel", "path=$modelPath", "ModelLoad", e.message ?: e.javaClass.simpleName)
+                        safeCallback(callback) { it.onError(e.message ?: "Unknown error") }
                     }
-                } catch (e: OutOfMemoryError) {
-                    try { engine.unload() } catch (_: Throwable) {}
-                    captureKt("loadModel", "path=$modelPath", "OOM",
-                        "JVM out of memory while loading the model. Try a smaller quant or lower Context Size.")
-                    safeCallback(callback) { it.onError("Out of memory") }
-                } catch (e: Exception) {
-                    captureKt("loadModel", "path=$modelPath", "ModelLoad", e.message ?: e.javaClass.simpleName)
-                    safeCallback(callback) { it.onError(e.message ?: "Unknown error") }
                 }
             }
         }
@@ -401,39 +425,56 @@ class InferenceService : Service() {
         override fun loadModelFromFd(pfd: ParcelFileDescriptor, configJson: String, callback: IModelLoadCallback) {
             val fd = pfd.detachFd()
             scope.launch {
-                try {
-                    if (engine.isLoaded) engine.unload()
-                    val config = parseConfig(configJson)
-                    // See loadModel above — pre-set thread mode to avoid the
-                    // post-load threadpool rebuild.
-                    engine.setThreadMode(config.optInt("threadMode", 1))
-                    val success = engine.loadFromFd(
-                        fd = fd,
-                        contextSize = config.optInt("contextSize", 4096),
-                        flashAttn = config.optBoolean("flashAttn", true),
-                        cacheTypeK = config.optString("cacheTypeK", "q8_0"),
-                        cacheTypeV = config.optString("cacheTypeV", "q8_0"),
-                    )
-                    if (success) {
-                        applySamplingFromConfig(config)
-                        updateNotification("Model loaded")
-                        safeCallback(callback) { it.onSuccess(engine.getModelInfoJson() ?: "{}") }
-                    } else {
-                        safeCallback(callback) { it.onError("Failed to load model from FD") }
+                modelLoadMutex.withLock {
+                    try {
+                        logDeviceProfile()
+                        runCatching { engine.stopGeneration() }
+                        if (engine.isLoaded) engine.unload()
+                        val config = parseConfig(configJson)
+                        val opts = GgufLoadOptions.fromJson(config)
+                        engine.setThreadMode(opts.threadMode)
+                        engine.setAutoMode(opts.autoThermalMode)
+                        val success = engine.loadFromFd(
+                            fd = fd,
+                            threads = opts.threads,
+                            contextSize = opts.contextSize,
+                            batchSize = opts.batchSize,
+                            flashAttn = opts.flashAttn,
+                            useMmap = opts.useMmap,
+                            useMlock = opts.useMlock,
+                            cacheTypeK = opts.cacheTypeK,
+                            cacheTypeV = opts.cacheTypeV,
+                            opOffload = opts.opOffload,
+                        )
+                        if (success) {
+                            applySamplingFromConfig(config)
+                            updateNotification("Model loaded")
+                            safeCallback(callback) { it.onSuccess(engine.getModelInfoJson() ?: "{}") }
+                        } else {
+                            val msg = "Failed to load model from FD"
+                            captureKt("loadModelFromFd", "fd=$fd", "ModelLoad", msg)
+                            safeCallback(callback) { it.onError(msg) }
+                        }
+                    } catch (e: OutOfMemoryError) {
+                        try { engine.unload() } catch (_: Throwable) {}
+                        captureKt("loadModelFromFd", "fd=$fd", "OOM",
+                            "JVM out of memory while loading model from URI.")
+                        safeCallback(callback) { it.onError("Out of memory") }
+                    } catch (e: Exception) {
+                        captureKt("loadModelFromFd", "fd=$fd", "ModelLoad", e.message ?: e.javaClass.simpleName)
+                        safeCallback(callback) { it.onError(e.message ?: "Unknown error") }
                     }
-                } catch (e: OutOfMemoryError) {
-                    try { engine.unload() } catch (_: Throwable) {}
-                    safeCallback(callback) { it.onError("Out of memory") }
-                } catch (e: Exception) {
-                    safeCallback(callback) { it.onError(e.message ?: "Unknown error") }
                 }
             }
         }
 
         override fun unloadModel() {
             scope.launch {
-                if (engine.isLoaded) engine.unload()
-                updateNotification("Inference ready")
+                modelLoadMutex.withLock {
+                    runCatching { engine.stopGeneration() }
+                    if (engine.isLoaded) engine.unload()
+                    updateNotification("Inference ready")
+                }
             }
         }
 
@@ -1180,14 +1221,14 @@ class InferenceService : Service() {
     private fun applySamplingFromConfig(config: JSONObject) {
         if (config.has("temperature") || config.has("topK") || config.has("topP")) {
             engine.setSampling(
-                temperature = config.optDouble("temperature", 0.7).toFloat(),
-                topK = config.optInt("topK", 40),
-                topP = config.optDouble("topP", 0.9).toFloat(),
-                minP = config.optDouble("minP", 0.05).toFloat(),
-                mirostat = config.optInt("mirostat", 0),
-                mirostatTau = config.optDouble("mirostatTau", 5.0).toFloat(),
-                mirostatEta = config.optDouble("mirostatEta", 0.1).toFloat(),
-                seed = config.optInt("seed", -1),
+                temperature = config.optDouble("temperature", ModelConfigDefaults.TEMPERATURE.toDouble()).toFloat(),
+                topK = config.optInt("topK", ModelConfigDefaults.TOP_K),
+                topP = config.optDouble("topP", ModelConfigDefaults.TOP_P.toDouble()).toFloat(),
+                minP = config.optDouble("minP", ModelConfigDefaults.MIN_P.toDouble()).toFloat(),
+                mirostat = config.optInt("mirostat", ModelConfigDefaults.MIROSTAT),
+                mirostatTau = config.optDouble("mirostatTau", ModelConfigDefaults.MIROSTAT_TAU.toDouble()).toFloat(),
+                mirostatEta = config.optDouble("mirostatEta", ModelConfigDefaults.MIROSTAT_ETA.toDouble()).toFloat(),
+                seed = config.optInt("seed", ModelConfigDefaults.SEED),
             )
         }
 
@@ -1197,17 +1238,20 @@ class InferenceService : Service() {
         }
         if (advanced.length() > 0) engine.updateSamplerParams(advanced.toString())
 
-        val nWindow = config.optInt("kvWindow", 0)
+        val nWindow = config.optInt("kvWindow", ModelConfigDefaults.KV_WINDOW)
         if (nWindow > 0) {
             engine.setKvPolicy(
-                nSink = config.optInt("kvSink", 4),
+                nSink = config.optInt("kvSink", ModelConfigDefaults.KV_SINK),
                 nWindow = nWindow,
-                evictAtFull = config.optBoolean("kvEvictAtFull", true),
+                evictAtFull = config.optBoolean("kvEvictAtFull", ModelConfigDefaults.KV_EVICT_AT_FULL),
             )
         }
 
         val system = config.optString("systemPrompt", "")
         if (system.isNotEmpty()) engine.setSystemPrompt(system)
+
+        val chatTemplate = config.optString("chatTemplate", "")
+        if (chatTemplate.isNotBlank()) engine.setChatTemplate(chatTemplate)
     }
 
     private inline fun <T> safeCallback(target: T, block: (T) -> Unit) {

@@ -71,6 +71,7 @@ object InferenceClient {
 
     private const val TAG = "InferenceClient"
     private const val BIND_TIMEOUT_MS = 15_000L
+    private const val LOAD_TIMEOUT_MS = 180_000L
     private const val REBIND_DELAY_MS = 1000L
 
     private val _service = MutableStateFlow<IInferenceService?>(null)
@@ -262,6 +263,7 @@ object InferenceClient {
 
     private val pendingLoads = mutableSetOf<CancellableContinuation<Result<String>>>()
     private val pendingLoadsLock = Any()
+    private val activeGenerations = ActiveGenerationRegistry()
 
     private fun trackLoad(
         cont: CancellableContinuation<Result<String>>,
@@ -333,6 +335,10 @@ object InferenceClient {
             _state.value = if (userStopRequested) ServiceState.Disconnected else ServiceState.Crashed("Service process died")
             isBinding = false
             failPendingLoads("Inference service crashed during model load")
+            activeGenerations.failAll(
+                if (userStopRequested) "Inference stopped"
+                else "Inference service crashed during generation (likely out of memory)",
+            )
             if (userStopRequested) {
                 userStopRequested = false
                 Log.i(TAG, "Service disconnected — user-initiated stop, not rebinding")
@@ -351,6 +357,10 @@ object InferenceClient {
             _state.value = if (userStopRequested) ServiceState.Disconnected else ServiceState.Crashed("Service binding died")
             isBinding = false
             failPendingLoads("Inference service binding died")
+            activeGenerations.failAll(
+                if (userStopRequested) "Inference stopped"
+                else "Inference service binding died during generation",
+            )
             if (userStopRequested) {
                 userStopRequested = false
                 Log.i(TAG, "Binding died — user-initiated stop, not rebinding")
@@ -369,6 +379,7 @@ object InferenceClient {
             _state.value = ServiceState.Crashed("Service returned null binding")
             isBinding = false
             failPendingLoads("Inference service returned null binding")
+            activeGenerations.failAll("Inference service unavailable (null binding)")
         }
     }
 
@@ -389,6 +400,8 @@ object InferenceClient {
         _isSttLoaded.value = false
         _isVlmLoaded.value = false
         isBinding = false
+        failPendingLoads("Inference service unbound")
+        activeGenerations.failAll("Inference service stopped")
     }
 
     /**
@@ -430,9 +443,18 @@ object InferenceClient {
 
     suspend fun loadModel(modelPath: String, configJson: String = "{}"): Result<String> {
         val svc = ensureBound()
-        return suspendCancellableCoroutine { cont ->
-            trackLoad(cont)
-            svc.loadModel(modelPath, configJson, loadCallback(cont))
+        return withTimeoutOrNull(LOAD_TIMEOUT_MS) {
+            suspendCancellableCoroutine { cont ->
+                trackLoad(cont)
+                svc.loadModel(modelPath, configJson, loadCallback(cont))
+            }
+        } ?: run {
+            _isModelLoaded.value = false
+            Result.failure(
+                RuntimeException(
+                    "Model load timed out after ${LOAD_TIMEOUT_MS / 1000}s. Try disabling mmap or using a smaller quant/context size."
+                )
+            )
         }
     }
 
@@ -440,23 +462,33 @@ object InferenceClient {
         val svc = ensureBound()
         val pfd = context.contentResolver.openFileDescriptor(uri, "r")
             ?: return Result.failure(IllegalArgumentException("Cannot open URI: $uri"))
-        return suspendCancellableCoroutine { cont ->
-            trackLoad(cont) { pfd.close() }
-            svc.loadModelFromFd(pfd, configJson, object : IModelLoadCallback.Stub() {
-                override fun onSuccess(modelInfoJson: String) {
-                    pfd.close()
-                    untrackLoad(cont)
-                    _isModelLoaded.value = true
-                    cont.resume(Result.success(modelInfoJson))
-                }
-                override fun onError(message: String) {
-                    pfd.close()
-                    untrackLoad(cont)
-                    _isModelLoaded.value = false
-                    reportLiveError()
-                    cont.resume(Result.failure(RuntimeException(message)))
-                }
-            })
+        return withTimeoutOrNull(LOAD_TIMEOUT_MS) {
+            suspendCancellableCoroutine { cont ->
+                trackLoad(cont) { runCatching { pfd.close() } }
+                svc.loadModelFromFd(pfd, configJson, object : IModelLoadCallback.Stub() {
+                    override fun onSuccess(modelInfoJson: String) {
+                        runCatching { pfd.close() }
+                        untrackLoad(cont)
+                        _isModelLoaded.value = true
+                        if (cont.isActive) cont.resume(Result.success(modelInfoJson))
+                    }
+                    override fun onError(message: String) {
+                        runCatching { pfd.close() }
+                        untrackLoad(cont)
+                        _isModelLoaded.value = false
+                        reportLiveError()
+                        if (cont.isActive) cont.resume(Result.failure(RuntimeException(message)))
+                    }
+                })
+            }
+        } ?: run {
+            runCatching { pfd.close() }
+            _isModelLoaded.value = false
+            Result.failure(
+                RuntimeException(
+                    "Model load timed out after ${LOAD_TIMEOUT_MS / 1000}s. Try disabling mmap or importing the model locally."
+                )
+            )
         }
     }
 
@@ -469,40 +501,10 @@ object InferenceClient {
         try { _service.value?.getModelInfo() } catch (_: Exception) { null }
 
     fun generateMultiTurn(messagesJson: String, maxTokens: Int): Flow<InferenceEvent> =
-        callbackFlow {
-            val svc = withTimeoutOrNull(BIND_TIMEOUT_MS) { _service.first { it != null } }
-            if (svc == null) {
-                trySend(InferenceEvent.Error("Inference service unavailable"))
-                close()
-                return@callbackFlow
-            }
-            val cb = generationCallback { event -> trySend(event) }
-            try {
-                svc.generateMultiTurn(messagesJson, maxTokens, cb)
-            } catch (e: Exception) {
-                trySend(InferenceEvent.Error(e.message ?: "Service error"))
-                close()
-            }
-            awaitClose {}
-        }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
+        trackedGenerationFlow { svc, cb -> svc.generateMultiTurn(messagesJson, maxTokens, cb) }
 
     fun generate(prompt: String, maxTokens: Int): Flow<InferenceEvent> =
-        callbackFlow {
-            val svc = withTimeoutOrNull(BIND_TIMEOUT_MS) { _service.first { it != null } }
-            if (svc == null) {
-                trySend(InferenceEvent.Error("Inference service unavailable"))
-                close()
-                return@callbackFlow
-            }
-            val cb = generationCallback { event -> trySend(event) }
-            try {
-                svc.generate(prompt, maxTokens, cb)
-            } catch (e: Exception) {
-                trySend(InferenceEvent.Error(e.message ?: "Service error"))
-                close()
-            }
-            awaitClose {}
-        }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
+        trackedGenerationFlow { svc, cb -> svc.generate(prompt, maxTokens, cb) }
 
     fun stopGeneration() {
         try { _service.value?.stopGeneration() } catch (_: Exception) {}
@@ -515,22 +517,41 @@ object InferenceClient {
      * collected summary after [InferenceEvent.Done].
      */
     fun compactConversation(messagesJson: String, maxTokens: Int): Flow<InferenceEvent> =
-        callbackFlow {
-            val svc = withTimeoutOrNull(BIND_TIMEOUT_MS) { _service.first { it != null } }
-            if (svc == null) {
-                trySend(InferenceEvent.Error("Inference service unavailable"))
+        trackedGenerationFlow { svc, cb -> svc.compactConversation(messagesJson, maxTokens, cb) }
+
+    private fun trackedGenerationFlow(
+        start: (IInferenceService, IGenerationCallback) -> Unit,
+    ): Flow<InferenceEvent> = callbackFlow {
+        val svc = withTimeoutOrNull(BIND_TIMEOUT_MS) { _service.first { it != null } }
+        if (svc == null) {
+            trySend(InferenceEvent.Error("Inference service unavailable"))
+            close()
+            return@callbackFlow
+        }
+        val handle = activeGenerations.register(
+            emitError = { reason -> trySend(InferenceEvent.Error(reason)) },
+            closeStream = { close() },
+        )
+        val cb = generationCallback { event ->
+            trySend(event)
+            if (event is InferenceEvent.Done || event is InferenceEvent.Error) {
+                activeGenerations.unregister(handle)
                 close()
-                return@callbackFlow
             }
-            val cb = generationCallback { event -> trySend(event) }
-            try {
-                svc.compactConversation(messagesJson, maxTokens, cb)
-            } catch (e: Exception) {
-                trySend(InferenceEvent.Error(e.message ?: "Service error"))
-                close()
+        }
+        try {
+            start(svc, cb)
+        } catch (e: Exception) {
+            activeGenerations.unregister(handle)
+            trySend(InferenceEvent.Error(e.message ?: "Service error"))
+            close()
+        }
+        awaitClose {
+            if (activeGenerations.unregister(handle)) {
+                stopGeneration()
             }
-            awaitClose {}
-        }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
+        }
+    }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
 
     suspend fun loadVlmProjector(
         path: String,
@@ -583,16 +604,31 @@ object InferenceClient {
             close()
             return@callbackFlow
         }
-        val cb = generationCallback { event -> trySend(event) }
+        val handle = activeGenerations.register(
+            emitError = { reason -> trySend(InferenceEvent.Error(reason)) },
+            closeStream = { close() },
+        )
+        val cb = generationCallback { event ->
+            trySend(event)
+            if (event is InferenceEvent.Done || event is InferenceEvent.Error) {
+                activeGenerations.unregister(handle)
+                close()
+            }
+        }
         try {
             svc.generateVlm(messagesJson, pfds, maxTokens, imageQuality.nativeValue, cb)
         } catch (e: Exception) {
+            activeGenerations.unregister(handle)
             trySend(InferenceEvent.Error(e.message ?: "Service error"))
             close()
         } finally {
             pfds.forEach { p -> try { p.close() } catch (_: Exception) {} }
         }
-        awaitClose {}
+        awaitClose {
+            if (activeGenerations.unregister(handle)) {
+                stopGeneration()
+            }
+        }
     }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
 
     suspend fun precomputeVision(
