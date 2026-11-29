@@ -82,6 +82,7 @@ hf upload Void2377/tool-neuron-plugins . .
 ```sh
 # Dev loop
 ./gradlew :app:compileDebugKotlin
+./gradlew :app:testDebugUnitTest
 ./gradlew :app:installDebug
 
 # Release (R8 + resource shrink)
@@ -100,6 +101,12 @@ TN_KEY_PASSWORD=...
 Missing keys fall back to an unsigned release so the dev flow stays open. `compileSdk 37`, `minSdk 31`, ABI filters `arm64-v8a` + `x86_64`, JVM 17.
 
 `:hxs_encryptor` fetches BoringSSL and liboqs via CMake `FetchContent`. `:native-server` fetches cpp-httplib v0.18.5 and nlohmann/json v3.11.3 the same way. The LSP sometimes flags missing `openssl/mem.h`; that's a false positive — build-green is the source of truth.
+
+## Documentation
+
+- [Architecture Guide](docs/ARCHITECTURE.md) — Multi-process layout (`:app`, `:inference`, `:server`), Gradle module map, AIDL boundaries, and security vault design.
+- [Inference & llama.cpp Troubleshooting](docs/INFERENCE_TROUBLESHOOTING.md) — Supported GGUF architectures, `ModelConfig` tuning (`mmap`, `batchSize`, `flashAttn`, `chatTemplate`, DRY), hang diagnostics, and upgrading `libs/gguf_lib-release.aar`.
+- [Branch Review Guide](docs/BRANCH_REVIEW_GUIDE.md) — Pre-PR branch breakdown, verification commands, and manual QA checklist for reviewers and developers.
 
 ## Repo conventions
 
