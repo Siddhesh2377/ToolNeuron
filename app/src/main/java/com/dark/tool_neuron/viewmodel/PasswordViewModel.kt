@@ -63,10 +63,11 @@ class PasswordViewModel @Inject constructor(
         _isVerifying.value = false
         _unlocked.value = false
         _wiped.value = false
-        _lockedUntilMs.value = 0L
+        _lockedUntilMs.value = securityManager.snapshotLockoutState().nextAttemptAtMs
     }
 
     fun submit() {
+        if (_isVerifying.value) return
         val pwd = _password.value
         if (pwd.length < MIN_PIN_LENGTH) {
             _error.value = "At least $MIN_PIN_LENGTH digits"

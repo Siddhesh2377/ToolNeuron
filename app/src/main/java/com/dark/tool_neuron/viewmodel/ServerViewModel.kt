@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
@@ -41,28 +42,28 @@ class ServerViewModel @Inject constructor(
 
     val installedChatModels: StateFlow<List<ModelInfo>> = modelRepo.models
         .map { list -> list.filter { it.providerType == ProviderType.GGUF } }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, modelRepo.models.value.filter { it.providerType == ProviderType.GGUF })
 
     val anyEngineInstalled: StateFlow<Boolean> = modelRepo.models
         .map { it.isNotEmpty() }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, modelRepo.models.value.isNotEmpty())
 
     private val _selectedModelId = MutableStateFlow(controller.selectedModelId().ifBlank { null })
     val selectedModelId: StateFlow<String?> = _selectedModelId.asStateFlow()
 
     init {
-        ensureSelectionValid()
-    }
-
-    private fun ensureSelectionValid() {
-        val current = _selectedModelId.value
-        val installed = installedChatModels.value
-        if (current != null && installed.none { it.id == current }) {
-            _selectedModelId.value = null
-            controller.setSelectedModelId("")
-        }
-        if (_selectedModelId.value == null && installed.size == 1) {
-            selectModel(installed.first().id)
+        viewModelScope.launch {
+            modelRepo.models.collect { allModels ->
+                val installed = allModels.filter { it.providerType == ProviderType.GGUF }
+                val current = _selectedModelId.value
+                if (current != null && installed.none { it.id == current }) {
+                    _selectedModelId.value = null
+                    controller.setSelectedModelId("")
+                }
+                if (_selectedModelId.value == null && installed.size == 1) {
+                    selectModel(installed.first().id)
+                }
+            }
         }
     }
 

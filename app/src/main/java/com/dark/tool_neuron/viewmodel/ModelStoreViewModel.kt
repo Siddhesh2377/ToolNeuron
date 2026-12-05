@@ -741,7 +741,15 @@ class ModelStoreViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             _deleteInProgress.value = model.id
             try {
-                if (model.pathType == PathType.FILE) java.io.File(model.path).delete()
+                if (model.providerType == ProviderType.GGUF && model.isActive && InferenceClient.isModelLoaded.value) {
+                    runCatching { InferenceClient.unloadModel() }
+                }
+                if (model.pathType == PathType.FILE && model.path.isNotBlank()) {
+                    java.io.File(model.path).deleteRecursively()
+                }
+                if (model.providerType == ProviderType.IMAGE_GEN) {
+                    runCatching { modelRepo.imageModelDir(model.id).deleteRecursively() }
+                }
                 modelRepo.delete(model.id)
             } finally {
                 _deleteInProgress.value = null
@@ -752,13 +760,7 @@ class ModelStoreViewModel @Inject constructor(
     fun loadModel(model: ModelInfo) {
         if (serverController.isBusy) return
         viewModelScope.launch {
-            val config = modelRepo.getConfig(model.id)
-            val configJson = buildConfigJson(config)
-            when (model.pathType) {
-                PathType.FILE -> InferenceClient.loadModel(model.path, configJson)
-                PathType.CONTENT_URI -> InferenceClient.loadModelFromUri(context, Uri.parse(model.path), configJson)
-            }
-            modelRepo.setActive(model.id)
+            modelSession.load(model)
         }
     }
 

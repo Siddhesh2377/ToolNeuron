@@ -56,8 +56,12 @@ private fun AppScaffoldInner() {
     val serverRunning by scaffoldViewModel.serverRunning.collectAsStateWithLifecycle()
     val downloadProgress by scaffoldViewModel.downloadProgress.collectAsStateWithLifecycle()
 
-    LaunchedEffect(serverRunning, currentRoute) {
-        if (serverRunning && currentRoute != null && currentRoute != NavScreens.ServerScreen.route) {
+    LaunchedEffect(serverRunning, shouldLock, currentRoute) {
+        if (serverRunning && !shouldLock &&
+            currentRoute != null &&
+            currentRoute != NavScreens.ServerScreen.route &&
+            currentRoute != NavScreens.PasswordScreen.route
+        ) {
             navController.navigate(NavScreens.ServerScreen.route) {
                 popUpTo(0) { inclusive = true }
             }

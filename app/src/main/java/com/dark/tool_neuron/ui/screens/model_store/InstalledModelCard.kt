@@ -83,9 +83,11 @@ internal fun InstalledModelsTab(
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            context.contentResolver.takePersistableUriPermission(
-                uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
             val cursor = context.contentResolver.query(uri, null, null, null, null)
             var name = "model.gguf"
             var size = 0L
@@ -93,7 +95,7 @@ internal fun InstalledModelsTab(
                 if (it.moveToFirst()) {
                     val nameIdx = it.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
                     val sizeIdx = it.getColumnIndex(android.provider.OpenableColumns.SIZE)
-                    if (nameIdx >= 0) name = it.getString(nameIdx)
+                    if (nameIdx >= 0) name = it.getString(nameIdx)?.takeIf { s -> s.isNotBlank() } ?: "model.gguf"
                     if (sizeIdx >= 0) size = it.getLong(sizeIdx)
                 }
             }

@@ -232,10 +232,12 @@ private fun ModelManagerCard(
 private data class Section(val type: ProviderType, val label: String, val blurb: String)
 
 private val SECTIONS = listOf(
-    Section(ProviderType.GGUF,      "Chat models",       "Used for the conversation in the chat screen."),
-    Section(ProviderType.EMBEDDING, "Embedding models",  "Used to index documents you attach to chats (RAG)."),
-    Section(ProviderType.TTS,       "Text-to-Speech",    "Reads model replies aloud."),
-    Section(ProviderType.STT,       "Speech-to-Text",    "Transcribes voice input."),
+    Section(ProviderType.GGUF,           "Chat models",       "Used for the conversation in the chat screen."),
+    Section(ProviderType.EMBEDDING,      "Embedding models",  "Used to index documents you attach to chats (RAG)."),
+    Section(ProviderType.TTS,            "Text-to-Speech",    "Reads model replies aloud."),
+    Section(ProviderType.STT,            "Speech-to-Text",    "Transcribes voice input."),
+    Section(ProviderType.IMAGE_GEN,      "Image generation",  "On-device Stable Diffusion models."),
+    Section(ProviderType.IMAGE_UPSCALER, "Image upscalers",   "Super-resolution upscaling models."),
 )
 
 @Composable

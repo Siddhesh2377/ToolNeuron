@@ -169,6 +169,12 @@ fun ModelConfigScreen(
         kvWindow = ModelConfigDefaults.KV_WINDOW
         kvSink = ModelConfigDefaults.KV_SINK
         kvEvictAtFull = ModelConfigDefaults.KV_EVICT_AT_FULL
+        ttsThreads = 2
+        speed = 1.0f
+        speakerId = 0
+        sttThreads = 2
+        language = "en"
+        selectedProjector = ""
     }
 
     fun buildConfig(): ModelConfig {

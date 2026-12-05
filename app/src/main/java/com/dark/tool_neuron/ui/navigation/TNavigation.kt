@@ -422,9 +422,8 @@ fun TNavigation(
             HfExplorerScreen(innerPadding = innerPadding, navController = navController)
         }
         composable(NavScreens.HfRepoDetail.route) { backStack ->
-            val raw = backStack.arguments?.getString(NavScreens.HfRepoDetail.ARG_REPO_PATH).orEmpty()
-            val decoded = URLDecoder.decode(raw, "UTF-8")
-            HfRepoDetailScreen(innerPadding = innerPadding, repoPath = decoded)
+            val repoPath = backStack.arguments?.getString(NavScreens.HfRepoDetail.ARG_REPO_PATH).orEmpty()
+            HfRepoDetailScreen(innerPadding = innerPadding, repoPath = repoPath)
         }
         composable(NavScreens.PasswordScreen.route) {
             val viewModel: PasswordViewModel = hiltViewModel()

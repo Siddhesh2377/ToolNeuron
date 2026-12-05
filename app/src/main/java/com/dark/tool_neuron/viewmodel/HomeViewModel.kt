@@ -719,7 +719,6 @@ class HomeViewModel @Inject constructor(
     private fun startWebSearch(active: ModelInfo, userQuery: String) {
         if (webSearchActive.value) return
         val chatId = ensureChat(active)
-        val isFirstTurn = chatRepo.getMessages(chatId).count { it.role == ROLE_USER } == 1
         val userMessage = ChatMessage(
             id = UUID.randomUUID().toString(),
             chatId = chatId,
@@ -729,6 +728,7 @@ class HomeViewModel @Inject constructor(
             kind = MessageKind.Text,
         )
         chatRepo.addMessage(userMessage)
+        val isFirstTurn = chatRepo.getMessages(chatId).count { it.role == ROLE_USER } == 1
         _pendingImages.value = emptyList()
 
         val cardMessageId = UUID.randomUUID().toString()

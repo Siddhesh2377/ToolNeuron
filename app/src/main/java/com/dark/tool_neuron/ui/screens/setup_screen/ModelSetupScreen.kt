@@ -115,7 +115,7 @@ fun ModelSetupScreen(
                 if (cursor.moveToFirst()) {
                     val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (nameIdx >= 0) name = cursor.getString(nameIdx)
+                    if (nameIdx >= 0) name = cursor.getString(nameIdx)?.takeIf { s -> s.isNotBlank() } ?: "model.gguf"
                     if (sizeIdx >= 0) size = cursor.getLong(sizeIdx)
                 }
             }
