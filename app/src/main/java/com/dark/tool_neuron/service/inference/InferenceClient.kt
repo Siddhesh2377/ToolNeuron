@@ -332,6 +332,7 @@ object InferenceClient {
             _isTtsLoaded.value = false
             _isSttLoaded.value = false
             _isVlmLoaded.value = false
+            resetSdState(if (userStopRequested) null else "Inference service crashed")
             _state.value = if (userStopRequested) ServiceState.Disconnected else ServiceState.Crashed("Service process died")
             isBinding = false
             failPendingLoads("Inference service crashed during model load")
@@ -354,6 +355,7 @@ object InferenceClient {
             _isTtsLoaded.value = false
             _isSttLoaded.value = false
             _isVlmLoaded.value = false
+            resetSdState(if (userStopRequested) null else "Inference service binding died")
             _state.value = if (userStopRequested) ServiceState.Disconnected else ServiceState.Crashed("Service binding died")
             isBinding = false
             failPendingLoads("Inference service binding died")
@@ -376,11 +378,25 @@ object InferenceClient {
             _isTtsLoaded.value = false
             _isSttLoaded.value = false
             _isVlmLoaded.value = false
+            resetSdState("Inference service unavailable")
             _state.value = ServiceState.Crashed("Service returned null binding")
             isBinding = false
             failPendingLoads("Inference service returned null binding")
             activeGenerations.failAll("Inference service unavailable (null binding)")
         }
+    }
+
+    private fun resetSdState(errorReason: String?) {
+        val wasGenerating = _sdIsGenerating.value
+        _sdIsGenerating.value = false
+        _sdBackendState.value = DiffusionBackendState.Idle
+        _sdGenerationState.value = if (wasGenerating && errorReason != null) {
+            DiffusionGenerationState.Error(errorReason)
+        } else {
+            DiffusionGenerationState.Idle
+        }
+        _sdUpscaleState.value = UpscaleState.Idle
+        _sdRuntimeSetupState.value = RuntimeSetupState.Idle
     }
 
     fun bind(context: Context) {
@@ -399,6 +415,7 @@ object InferenceClient {
         _isTtsLoaded.value = false
         _isSttLoaded.value = false
         _isVlmLoaded.value = false
+        resetSdState(null)
         isBinding = false
         failPendingLoads("Inference service unbound")
         activeGenerations.failAll("Inference service stopped")

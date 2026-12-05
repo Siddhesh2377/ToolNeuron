@@ -83,6 +83,7 @@ class InferenceService : Service() {
     }
 
     private val tnClients = RemoteCallbackList<ITnEventCallback>()
+    private val tnBroadcastLock = Any()
     private val sdClients = RemoteCallbackList<IDiffusionCallback>()
     private var sdForwardingJobs: List<Job> = emptyList()
     private val sdLock = Any()
@@ -93,41 +94,43 @@ class InferenceService : Service() {
     }
 
     private val tnSink = TnSink { ev ->
-        val n = tnClients.beginBroadcast()
-        try {
-            for (i in 0 until n) {
-                val cb = tnClients.getBroadcastItem(i)
-                try {
-                    when (ev) {
-                        is TnEvent.Log -> cb.onEvent(
-                            0, ev.level.value, ev.module.value, 0, 0,
-                            ev.tag, ev.opId, ev.file, ev.line, ev.func,
-                            ev.message, null, ev.timestampMs, ev.tid,
-                        )
-                        is TnEvent.Error -> cb.onEvent(
-                            1, 4 /*ERROR*/, ev.module.value, ev.code.value, ev.stage.value,
-                            null, ev.opId, ev.file, ev.line, ev.func,
-                            ev.message, ev.suggestion, ev.timestampMs, ev.tid,
-                        )
-                        is TnEvent.Cancellation -> cb.onEvent(
-                            2, 2 /*INFO*/, ev.module.value, TnCode.CANCELLED.value, 0,
-                            null, ev.opId, null, 0, null,
-                            ev.reason ?: "", null, ev.timestampMs, ev.tid,
-                        )
-                        is TnEvent.Crash -> cb.onCrashReplay(
-                            // Re-emit as a synthetic crash JSON for the app side.
-                            // Real crash files are shipped via replayPendingCrashes().
-                            "{}", ev.crashFilePath,
-                        )
+        synchronized(tnBroadcastLock) {
+            val n = tnClients.beginBroadcast()
+            try {
+                for (i in 0 until n) {
+                    val cb = tnClients.getBroadcastItem(i)
+                    try {
+                        when (ev) {
+                            is TnEvent.Log -> cb.onEvent(
+                                0, ev.level.value, ev.module.value, 0, 0,
+                                ev.tag, ev.opId, ev.file, ev.line, ev.func,
+                                ev.message, null, ev.timestampMs, ev.tid,
+                            )
+                            is TnEvent.Error -> cb.onEvent(
+                                1, 4 /*ERROR*/, ev.module.value, ev.code.value, ev.stage.value,
+                                null, ev.opId, ev.file, ev.line, ev.func,
+                                ev.message, ev.suggestion, ev.timestampMs, ev.tid,
+                            )
+                            is TnEvent.Cancellation -> cb.onEvent(
+                                2, 2 /*INFO*/, ev.module.value, TnCode.CANCELLED.value, 0,
+                                null, ev.opId, null, 0, null,
+                                ev.reason ?: "", null, ev.timestampMs, ev.tid,
+                            )
+                            is TnEvent.Crash -> cb.onCrashReplay(
+                                // Re-emit as a synthetic crash JSON for the app side.
+                                // Real crash files are shipped via replayPendingCrashes().
+                                "{}", ev.crashFilePath,
+                            )
+                        }
+                    } catch (_: DeadObjectException) {
+                        // Will be reaped by RemoteCallbackList automatically.
+                    } catch (_: Throwable) {
+                        // Per-callback failure must not kill the broadcast loop.
                     }
-                } catch (_: DeadObjectException) {
-                    // Will be reaped by RemoteCallbackList automatically.
-                } catch (_: Throwable) {
-                    // Per-callback failure must not kill the broadcast loop.
                 }
+            } finally {
+                tnClients.finishBroadcast()
             }
-        } finally {
-            tnClients.finishBroadcast()
         }
     }
 
@@ -643,7 +646,10 @@ class InferenceService : Service() {
         }
 
         override fun precomputeVlmVision(pfd: ParcelFileDescriptor, imageQuality: Int): Boolean {
-            val projector = loadedProjectorPath ?: return false
+            val projector = loadedProjectorPath ?: run {
+                runCatching { pfd.close() }
+                return false
+            }
             val maxImageTokens = loadedImageMaxTokens
             val bytes = try {
                 ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes() }
@@ -759,7 +765,11 @@ class InferenceService : Service() {
         }
 
         override fun recognizeFromFd(pfd: ParcelFileDescriptor?, sampleCount: Int, sampleRate: Int): String? {
-            if (pfd == null || sampleCount <= 0) return null
+            if (pfd == null) return null
+            if (sampleCount <= 0) {
+                runCatching { pfd.close() }
+                return null
+            }
             val samples = FloatArray(sampleCount)
             try {
                 ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
@@ -789,17 +799,20 @@ class InferenceService : Service() {
         private fun runRecognize(samples: FloatArray, sampleRate: Int): String? {
             return synchronized(sttLock) {
                 val recognizer = stt ?: return@synchronized null
+                val stream = try { recognizer.createStream() } catch (e: Exception) {
+                    Log.e(TAG, "STT createStream failed", e)
+                    return@synchronized null
+                }
                 try {
-                    val stream = recognizer.createStream()
                     stream.acceptWaveform(sampleRate = sampleRate, samples = samples)
                     recognizer.decode(stream)
-                    val result = recognizer.getResult(stream).text
-                    stream.close()
-                    result
+                    recognizer.getResult(stream).text
                 } catch (e: Exception) {
                     Log.e(TAG, "STT recognition failed", e)
                     captureKt("recognize", "sampleRate=$sampleRate", "STT", e.message ?: e.javaClass.simpleName)
                     null
+                } finally {
+                    runCatching { stream.close() }
                 }
             }
         }
@@ -1149,15 +1162,17 @@ class InferenceService : Service() {
                             put("fault_addr", crash.faultAddr ?: "")
                         }.toString()
                     } catch (_: Throwable) { "{}" }
-                    val n = tnClients.beginBroadcast()
-                    try {
-                        for (i in 0 until n) {
-                            try {
-                                tnClients.getBroadcastItem(i)
-                                    .onCrashReplay(json, crash.crashFilePath)
-                            } catch (_: Throwable) {}
-                        }
-                    } finally { tnClients.finishBroadcast() }
+                    synchronized(tnBroadcastLock) {
+                        val n = tnClients.beginBroadcast()
+                        try {
+                            for (i in 0 until n) {
+                                try {
+                                    tnClients.getBroadcastItem(i)
+                                        .onCrashReplay(json, crash.crashFilePath)
+                                } catch (_: Throwable) {}
+                            }
+                        } finally { tnClients.finishBroadcast() }
+                    }
                 }
             } catch (e: Throwable) {
                 Log.e(TAG, "replayPendingCrashes failed", e)
