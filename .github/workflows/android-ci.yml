@@ -53,8 +53,8 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run :app debug unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon -I .github/gradle/maven-mirror.init.gradle
+      - name: Run unit tests across all modules
+        run: ./gradlew testDebugUnitTest --no-daemon -I .github/gradle/maven-mirror.init.gradle
 
       - name: Upload unit test report on failure
         if: failure()

@@ -64,4 +64,6 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
 
     implementation(libs.onnxruntime.android)
+
+    testImplementation(libs.junit)
 }
