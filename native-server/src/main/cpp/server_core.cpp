@@ -961,6 +961,7 @@ namespace tn::server {
     bool ServerCore::start(const std::string& host, int port) {
         std::lock_guard<std::mutex> lock(lifecycle_mu_);
         if (running_.load()) return false;
+        if (listen_thread_.joinable()) listen_thread_.join();
 
         server_ = std::make_unique<httplib::Server>();
         server_->set_keep_alive_max_count(4);
@@ -970,15 +971,15 @@ namespace tn::server {
 
         registerRoutes();
 
-        int bound = server_->bind_to_port(host.c_str(), port);
-        if (bound < 0) {
+        if (!server_->bind_to_port(host.c_str(), port)) {
             LOGE("bind_to_port failed host=%s port=%d", host.c_str(), port);
+            server_.reset();
             return false;
         }
-        bound_port_.store(bound);
+        bound_port_.store(port);
         running_.store(true);
 
-        LOGI("server bound host=%s port=%d", host.c_str(), bound);
+        LOGI("server bound host=%s port=%d", host.c_str(), port);
 
         listen_thread_ = std::thread([this, host] {
             bool ok = server_->listen_after_bind();

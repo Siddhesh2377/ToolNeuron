@@ -8,4 +8,6 @@
 }
 -keep class com.dark.native_server.NativeServer$* { *; }
 -keep class com.dark.native_server.InferenceBridge { *; }
+-keep class * implements com.dark.native_server.InferenceBridge { *; }
+-keep class * extends com.dark.native_server.InferenceBridge { *; }
 -keep class com.dark.native_server.BindMode { *; }
