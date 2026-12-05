@@ -78,21 +78,37 @@ class ServerController @Inject constructor(
             } catch (e: Exception) {
                 Log.w(TAG, "register failed", e)
             }
+            val queued = synchronized(pendingLock) {
+                val copy = pendingActions.toList()
+                pendingActions.clear()
+                copy
+            }
+            queued.forEach { action -> action(s) }
         }
         override fun onServiceDisconnected(name: ComponentName?) {
             stub = null
             bound = false
+            _state.value = ServerState.Stopped
+            synchronized(pendingLock) { pendingActions.clear() }
+            tryBind()
         }
         override fun onBindingDied(name: ComponentName?) {
             stub = null
             bound = false
+            _state.value = ServerState.Stopped
+            synchronized(pendingLock) { pendingActions.clear() }
             tryBind()
         }
         override fun onNullBinding(name: ComponentName?) {
             stub = null
             bound = false
+            _state.value = ServerState.Failed("server service returned null binding")
+            synchronized(pendingLock) { pendingActions.clear() }
         }
     }
+
+    private val pendingLock = Any()
+    private val pendingActions = mutableListOf<(IRemoteServerService) -> Unit>()
 
     init {
         tryBind()
@@ -230,15 +246,19 @@ class ServerController @Inject constructor(
 
     private fun ensureBoundThen(block: (IRemoteServerService) -> Unit) {
         val s = stub
-        if (s != null) { block(s); return }
+        if (s != null) {
+            block(s)
+            return
+        }
+        synchronized(pendingLock) {
+            val boundNow = stub
+            if (boundNow != null) {
+                block(boundNow)
+                return
+            }
+            pendingActions.add(block)
+        }
         tryBind()
-        val deadline = System.currentTimeMillis() + 1500L
-        while (stub == null && System.currentTimeMillis() < deadline) {
-            try { Thread.sleep(40) } catch (_: InterruptedException) { return }
-        }
-        stub?.let(block) ?: run {
-            _state.value = ServerState.Failed("server service did not bind")
-        }
     }
 
     private fun applySnapshot(json: String?) {

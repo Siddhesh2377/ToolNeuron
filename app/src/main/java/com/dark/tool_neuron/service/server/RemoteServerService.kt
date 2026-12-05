@@ -201,6 +201,7 @@ class RemoteServerService : Service() {
         val ok = NativeServer.nativeStart(resolution.host, port)
         if (!ok) {
             tearDownNative()
+            try { registry.shutdownAll() } catch (e: Exception) { Log.w(TAG, "registry shutdown failed", e) }
             pushFailure("failed to bind on ${resolution.host}:$port")
             stopForegroundSafe()
             return
@@ -265,15 +266,19 @@ class RemoteServerService : Service() {
         publish(ServerSnapshot.STOPPED.copy(phase = "failed", reason = reason))
     }
 
+    private val callbacksLock = Any()
+
     private fun publish(next: ServerSnapshot) {
         snapshot = next
         val json = next.toJson().toString()
-        val n = callbacks.beginBroadcast()
-        try {
-            for (i in 0 until n) {
-                try { callbacks.getBroadcastItem(i).onStateChanged(json) } catch (_: Exception) {}
-            }
-        } finally { callbacks.finishBroadcast() }
+        synchronized(callbacksLock) {
+            val n = callbacks.beginBroadcast()
+            try {
+                for (i in 0 until n) {
+                    try { callbacks.getBroadcastItem(i).onStateChanged(json) } catch (_: Exception) {}
+                }
+            } finally { callbacks.finishBroadcast() }
+        }
     }
 
     private fun pushRequestEvent(evt: ServerRequestEvent) {
@@ -285,12 +290,14 @@ class RemoteServerService : Service() {
             put("duration_ms", evt.durationMs)
             put("client", evt.client)
         }.toString()
-        val n = callbacks.beginBroadcast()
-        try {
-            for (i in 0 until n) {
-                try { callbacks.getBroadcastItem(i).onRequestEvent(json) } catch (_: Exception) {}
-            }
-        } finally { callbacks.finishBroadcast() }
+        synchronized(callbacksLock) {
+            val n = callbacks.beginBroadcast()
+            try {
+                for (i in 0 until n) {
+                    try { callbacks.getBroadcastItem(i).onRequestEvent(json) } catch (_: Exception) {}
+                }
+            } finally { callbacks.finishBroadcast() }
+        }
     }
 
     private fun info(r: BindResolution, port: Int, mode: BindMode) = ServerInfo(
