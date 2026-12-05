@@ -25,7 +25,7 @@
             android:name=".HxdService"
             android:exported="false"
             android:foregroundServiceType="dataSync"
-            android:stopWithTask="true" />
+            android:stopWithTask="false" />
     </application>
 
 </manifest>

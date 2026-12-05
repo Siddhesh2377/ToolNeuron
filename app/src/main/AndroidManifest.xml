@@ -35,7 +35,7 @@
 
         <activity
             android:name=".activity.TempActivity"
-            android:exported="true"
+            android:exported="false"
             android:theme="@style/Theme.ToolNeuron">
         </activity>
 
@@ -56,7 +56,7 @@
             android:name="com.dark.download_manager.HxdService"
             android:exported="false"
             android:foregroundServiceType="dataSync"
-            android:stopWithTask="true" />
+            android:stopWithTask="false" />
 
         <service
             android:name=".service.inference.InferenceService"
