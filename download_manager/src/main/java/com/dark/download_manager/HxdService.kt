@@ -115,9 +115,38 @@ class HxdService : Service() {
                 return@withContext
             }
 
+            var effectiveOffset = resumeOffset
+            if (code == 200 && resumeOffset > 0L) {
+                // Server ignored Range header and sent the full body from byte 0; reset to avoid appending duplicate prefix.
+                HxdNative.nativeCleanup(id)
+                File(task.destPath + ".hxd_tmp").delete()
+                effectiveOffset = 0L
+                if (HxdNative.nativePrepare(id, task.destPath) < 0L) {
+                    HxdManager.updateStatus(id, HxdStatus.FAILED, "Cannot reset destination file")
+                    return@withContext
+                }
+            }
+
+            if (digest != null && code == 206 && effectiveOffset > 0L) {
+                val tmpFile = File(task.destPath + ".hxd_tmp")
+                if (tmpFile.exists()) {
+                    val hashBuf = ByteArray(65_536)
+                    var remaining = effectiveOffset
+                    tmpFile.inputStream().use { existing ->
+                        while (remaining > 0L) {
+                            val toRead = minOf(hashBuf.size.toLong(), remaining).toInt()
+                            val read = existing.read(hashBuf, 0, toRead)
+                            if (read <= 0) break
+                            digest.update(hashBuf, 0, read)
+                            remaining -= read
+                        }
+                    }
+                }
+            }
+
             val contentLen = conn.contentLengthLong
             if (contentLen > 0) {
-                val total = if (code == 206) resumeOffset + contentLen else contentLen
+                val total = if (code == 206) effectiveOffset + contentLen else contentLen
                 HxdNative.nativeSetTotal(id, total)
             }
 
@@ -144,11 +173,13 @@ class HxdService : Service() {
 
                 HxdNative.nativeCleanup(id)
 
-                if (status == HxdStatus.CANCELLED) {
-                    File(task.destPath + ".hxd_tmp").delete()
-                    HxdManager.updateStatus(id, HxdStatus.CANCELLED)
-                } else {
-                    HxdManager.updateStatus(id, HxdStatus.PAUSED)
+                when (status) {
+                    HxdStatus.CANCELLED -> {
+                        File(task.destPath + ".hxd_tmp").delete()
+                        HxdManager.updateStatus(id, HxdStatus.CANCELLED)
+                    }
+                    HxdStatus.PAUSED -> HxdManager.updateStatus(id, HxdStatus.PAUSED)
+                    else -> HxdManager.updateStatus(id, HxdStatus.FAILED, "Write failed (storage full or I/O error)")
                 }
                 return@withContext
             }

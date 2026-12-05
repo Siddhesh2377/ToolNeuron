@@ -325,10 +325,10 @@ class ChatRepository @Inject constructor(
         return arr.toString()
     }
 
-    private fun citationsFromJson(json: String): List<Citation> {
+    private fun citationsFromJson(json: String): List<Citation> = runCatching {
         val arr = JSONArray(json)
-        return (0 until arr.length()).map { i ->
-            val o = arr.getJSONObject(i)
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
             Citation(
                 sourceId = o.optString("sourceId"),
                 docId = o.optString("docId"),
@@ -340,7 +340,7 @@ class ChatRepository @Inject constructor(
                 cited = o.optBoolean("cited", false),
             )
         }
-    }
+    }.getOrDefault(emptyList())
 
     private fun TextMetrics.toJson(): String = JSONObject().apply {
         put("tps", tokensPerSecond)

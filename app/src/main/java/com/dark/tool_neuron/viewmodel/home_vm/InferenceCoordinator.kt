@@ -70,6 +70,7 @@ class InferenceCoordinator @Inject constructor(
         val deepResearchEnabled = appPrefs.ragDeepResearch &&
             ragManager.documentsForChat(chatId).isNotEmpty()
 
+        var rawCleanContent = ""
         var cleanContent = ""
         var thinkingContent = ""
         var errorMessage: String? = null
@@ -82,6 +83,7 @@ class InferenceCoordinator @Inject constructor(
         var totalCitedChunks = 0
 
         researchLoop@ for (round in 0..MAX_FOLLOWUPS) {
+            rawCleanContent = ""
             cleanContent = ""
             thinkingContent = ""
 
@@ -137,6 +139,7 @@ class InferenceCoordinator @Inject constructor(
                             is InferenceEvent.Token -> {
                                 rawAssistant += event.text
                                 val (clean, think) = parseThinking(rawAssistant)
+                                rawCleanContent = clean
                                 cleanContent = stripNeedMoreMarker(clean)
                                 thinkingContent = think
                                 onStreamingUpdate(cleanContent, thinkingContent)
@@ -164,6 +167,7 @@ class InferenceCoordinator @Inject constructor(
                 chatRepo.addMessage(toolMsg)
                 onToolExecuted(chatRepo.getMessages(chatId))
                 onStreamingUpdate("", "")
+                rawCleanContent = ""
                 cleanContent = ""
                 thinkingContent = ""
 
@@ -175,8 +179,7 @@ class InferenceCoordinator @Inject constructor(
             if (errorMessage != null) break@researchLoop
             if (!deepResearchEnabled || round >= MAX_FOLLOWUPS) break@researchLoop
 
-            val rawForMarker = cleanContent
-            val followupQuery = extractNeedMoreQuery(rawForMarker)?.trim().orEmpty()
+            val followupQuery = extractNeedMoreQuery(rawCleanContent)?.trim().orEmpty()
             if (followupQuery.isEmpty()) break@researchLoop
 
             Log.i(TAG, "deep-research follow-up #${round + 1}: query=\"${followupQuery.take(120)}\"")
