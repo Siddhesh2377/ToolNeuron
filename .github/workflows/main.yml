@@ -15,6 +15,9 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      - name: Install CMake 3.31.4
+        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "cmake;3.31.4"
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
