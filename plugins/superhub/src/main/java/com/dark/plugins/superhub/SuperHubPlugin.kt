@@ -192,7 +192,7 @@ class SuperHubPlugin : Plugin {
         return cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx.appContext)?.toString().orEmpty()
     }
 
-    private suspend fun searchWeb(query: String): List<WebResult> = withContext(Dispatchers.IO) {
+    private suspend fun searchWeb(query: String): Array<WebResult> = withContext(Dispatchers.IO) {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val req = NetworkRequest(
             url = "https://duckduckgo.com",
@@ -201,8 +201,8 @@ class SuperHubPlugin : Plugin {
         )
         val resp = ctx.network.fetch(req)
         val html = resp.body.decodeToString()
-        val linkRegex = Regex("class=['\"]result-link['\"][^>]*href=['\"]([^'\"]+)['\"][^>]*>(.*?)</", RegexOption.DOT_MATCHES_ALL)
-        val snippetRegex = Regex("class=['\"]result-snippet['\"][^>]*>(.*?)</", RegexOption.DOT_MATCHES_ALL)
+        val linkRegex = Regex("class=['\"]result__a['\"][^>]*href=['\"]([^'\"]+)['\"][^>]*>(.*?)</", RegexOption.DOT_MATCHES_ALL)
+        val snippetRegex = Regex("class=['\"]result__snippet['\"][^>]*>(.*?)</", RegexOption.DOT_MATCHES_ALL)
 
         val links = linkRegex.findAll(html).toList()
         val snippets = snippetRegex.findAll(html).toList()
@@ -217,7 +217,7 @@ class SuperHubPlugin : Plugin {
             val title = stripHtml(match.groupValues[2])
             val snippet = snippets.getOrNull(idx)?.groupValues?.get(1)?.let { stripHtml(it) }.orEmpty()
             WebResult(title = title, url = cleanUrl, snippet = snippet)
-        }
+        }.toTypedArray()
     }
 
     private suspend fun fetchCleanPage(url: String): String = withContext(Dispatchers.IO) {
@@ -243,13 +243,12 @@ class SuperHubPlugin : Plugin {
             ),
         )
         val html = ctx.network.fetch(req).body.decodeToString()
-        val title = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL)
-        .find(html)?.groupValues?.get(1)?.let { stripHtml(it) } ?: "Video"
+        val title = html.substringAfter("", "").substringBefore("</", "Video").let { stripHtml(it) }.ifEmpty { "Video" }
 val captionUrlMatch = Regex(""baseUrl":"(https://www\.youtube\.com/api/timedtext[^"]+)"").find(html)
 if (captionUrlMatch != null) {
 val captionUrl = captionUrlMatch.groupValues[1].replace("\u0026", "&")
 val xml = ctx.network.fetch(NetworkRequest(url = captionUrl)).body.decodeToString()
-val lines = Regex("<text[^>]>(.?)", RegexOption.DOT_MATCHES_ALL)
+val lines = Regex("<text[^>]>(.?)</", RegexOption.DOT_MATCHES_ALL)
 .findAll(xml)
 .map { stripHtml(it.groupValues[1]) }
 .filter { it.isNotBlank() }
@@ -276,14 +275,15 @@ return raw
 .replace(Regex("\s+"), " ")
 .trim()
 }
-private fun tokenize(text: String): List {
+private fun tokenize(text: String): Array {
 return text.lowercase()
 .replace(Regex("[^a-z0-9\s]"), " ")
 .split(Regex("\s+"))
 .filter { it.length >= 2 }
 .distinct()
+.toTypedArray()
 }
-private fun colbertMaxSimScore(queryTokens: List, docTokens: List): Float {
+private fun colbertMaxSimScore(queryTokens: Array, docTokens: Array): Float {
 if (queryTokens.isEmpty() || docTokens.isEmpty()) return 0f
 var totalMaxSim = 0f
 for (q in queryTokens) {
@@ -451,7 +451,7 @@ Text(item.content, style = MaterialTheme.typography.bodySmall, maxLines = 5, ove
 @Composable
 private fun WebSearchTab() {
 var searchQuery by remember { mutableStateOf("") }
-var results by remember { mutableStateOf<List>(emptyList()) }
+var results by remember { mutableStateOf(emptyArray()) }
 var extractedPage by remember { mutableStateOf("") }
 var loading by remember { mutableStateOf(false) }
 LazyColumn(
@@ -469,7 +469,7 @@ onClick = {
 loading = true
 extractedPage = ""
 scope.launch {
-results = runCatching { searchWeb(searchQuery) }.getOrDefault(emptyList())
+results = runCatching { searchWeb(searchQuery) }.getOrDefault(emptyArray())
 loading = false
 }
 }
@@ -634,7 +634,7 @@ data class MemoryChunk(
 val id: String,
 val source: String,
 val content: String,
-val tokens: List,
+val tokens: Array,
 val timestamp: Long,
 )
 @Serializable
