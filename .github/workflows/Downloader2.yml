@@ -42,7 +42,7 @@ jobs:
       - name: Install Vulkan shader compiler
         run: |
           sudo apt-get update
-          sudo apt-get install -y glslc
+          sudo apt-get install -y glslc glslang-tools
 
       - name: Configure CMake (${{ matrix.abi }})
         working-directory: atomic-shim
