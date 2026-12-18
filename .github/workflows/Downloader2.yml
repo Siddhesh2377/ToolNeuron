@@ -42,7 +42,7 @@ jobs:
       - name: Configure CMake (${{ matrix.abi }})
         working-directory: atomic-shim
         run: |
-          cmake -S src/main/cpp -B build-${{ matrix.abi }} \
+          cmake -S src/main/cpp/atomic-engine-src -B build-${{ matrix.abi }} \
             -DCMAKE_TOOLCHAIN_FILE=${ANDROID_NDK_HOME}/build/cmake/android.toolchain.cmake \
             -DANDROID_ABI=${{ matrix.abi }} \
             -DANDROID_PLATFORM=android-31 \
