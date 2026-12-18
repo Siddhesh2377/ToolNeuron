@@ -1,0 +1,103 @@
+name: Build Atomic Shim with Real Engine
+
+on:
+  workflow_dispatch:
+    inputs:
+      atomic_branch:
+        description: 'Atomic Engine branch to use'
+        required: true
+        default: 'engine-development'
+      android_abi:
+        description: 'Target ABI(s)'
+        required: true
+        default: 'arm64-v8a'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        abi: [arm64-v8a, x86_64]
+    steps:
+      - name: Checkout ToolNeuron (re-write branch)
+        uses: actions/checkout@v4
+        with:
+          ref: re-write
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Clone Atomic Engine as submodule equivalent
+        run: |
+          mkdir -p atomic-shim/src/main/cpp/atomic-engine-src
+          git clone --branch ${{ github.event.inputs.atomic_branch }} --depth 1 \
+            https://github.com/AtomicBot-ai/atomic-llama-cpp-turboquant.git \
+            atomic-shim/src/main/cpp/atomic-engine-src
+          echo "✅ Atomic Engine cloned at $(git -C atomic-shim/src/main/cpp/atomic-engine-src rev-parse --short HEAD)"
+
+      - name: Install Android NDK
+        run: |
+          echo "y" | sudo ${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager \
+            "ndk;27.2.12479018" "cmake;3.30.5"
+          echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT}/ndk/27.2.12479018" >> $GITHUB_ENV
+
+      - name: Install Vulkan shader compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y glslc glslang-tools spirv-headers
+
+      - name: Configure CMake (${{ matrix.abi }})
+        working-directory: atomic-shim
+        run: |
+          cmake -S src/main/cpp/atomic-engine-src -B build-${{ matrix.abi }} \
+            -DCMAKE_TOOLCHAIN_FILE=${ANDROID_NDK_HOME}/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=${{ matrix.abi }} \
+            -DANDROID_PLATFORM=android-31 \
+            -DANDROID_STL=c++_shared \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSPIRV-Headers_DIR=/usr/share/cmake/SPIRV-Headers \
+            -DGGML_CUDA=OFF \
+            -DGGML_METAL=OFF \
+            -DGGML_VULKAN=ON \
+            -DGGML_OPENMP=ON \
+            -DLLAMA_BUILD_SERVER=OFF \
+            -DLLAMA_BUILD_TOOLS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DBUILD_SHARED_LIBS=ON
+
+      - name: Build (${{ matrix.abi }})
+        working-directory: atomic-shim
+        run: cmake --build build-${{ matrix.abi }} -j$(nproc) 2>&1 | tee build.log
+
+      - name: Package AAR
+        working-directory: atomic-shim
+        run: |
+          AAR_DIR=aar-output/${{ matrix.abi }}
+          mkdir -p ${AAR_DIR}/jniLibs/${{ matrix.abi }}
+          
+          # Copy all built shared libraries
+          find build-${{ matrix.abi }} -name "*.so" -exec cp {} ${AAR_DIR}/jniLibs/${{ matrix.abi }}/ \;
+          
+          # Create minimal AAR structure
+          cat > ${AAR_DIR}/AndroidManifest.xml << EOF
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="com.dark.tool_neuron.shim">
+              <uses-sdk android:minSdkVersion="31" />
+          </manifest>
+          EOF
+          touch ${AAR_DIR}/R.txt
+          
+          cd ${AAR_DIR} && zip -r ../atomic-shim-${{ matrix.abi }}.aar . && cd ..
+
+      - name: Upload AAR Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: atomic-shim-${{ matrix.abi }}
+          path: atomic-shim/aar-output/atomic-shim-${{ matrix.abi }}.aar
+          retention-days: 30
+
+      - name: Upload Build Log on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ matrix.abi }}
+          path: atomic-shim/build.log
+          retention-days: 7
