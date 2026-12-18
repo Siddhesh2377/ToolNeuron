@@ -53,6 +53,7 @@ jobs:
             -DANDROID_PLATFORM=android-31 \
             -DANDROID_STL=c++_shared \
             -DCMAKE_BUILD_TYPE=Release \
+            -DSPIRV-Headers_DIR=/usr/share/cmake/SPIRV-Headers \
             -DGGML_CUDA=OFF \
             -DGGML_METAL=OFF \
             -DGGML_VULKAN=ON \
