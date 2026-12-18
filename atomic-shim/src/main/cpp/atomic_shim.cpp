@@ -509,4 +509,3 @@ Java_com_protree4ever_toolneuron_shim_AtomicShim_nativeGetCoreCount(
 }
 
 } // extern "C"
-feat: add atomic engine shim with tools, turboquant, mtp
