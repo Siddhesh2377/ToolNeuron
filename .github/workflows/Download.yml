@@ -1,0 +1,3 @@
+cd atomic-shim/src/main/cpp/
+git submodule add --branch engine-development --depth 1 \
+  https://github.com/AtomicBot-ai/atomic-llama-cpp-turboquant.git atomic-engine-src
