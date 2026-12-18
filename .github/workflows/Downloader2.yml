@@ -39,6 +39,11 @@ jobs:
             "ndk;27.2.12479018" "cmake;3.30.5"
           echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT}/ndk/27.2.12479018" >> $GITHUB_ENV
 
+      - name: Install Vulkan shader compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y glslc
+
       - name: Configure CMake (${{ matrix.abi }})
         working-directory: atomic-shim
         run: |
