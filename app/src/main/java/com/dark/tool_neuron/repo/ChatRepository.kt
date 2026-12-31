@@ -5,6 +5,8 @@ import com.dark.hxs.HexStorage
 import com.dark.hxs.HxsRecord
 import com.dark.hxs_encryptor.HxsEncryptor
 import com.dark.tool_neuron.data.AppKeyStore
+import com.dark.tool_neuron.data.LegacyPlaintextMigrator
+import com.dark.tool_neuron.data.VaultCompatibility
 import com.dark.tool_neuron.model.Chat
 import com.dark.tool_neuron.model.ChatMessage
 import com.dark.tool_neuron.model.Citation
@@ -33,8 +35,6 @@ class ChatRepository @Inject constructor(
     val chats: StateFlow<List<Chat>> = _chats.asStateFlow()
 
     init {
-        File(context.filesDir, LEGACY_PLAINTEXT_DIR).deleteRecursively()
-
         val dir = File(context.filesDir, SECURE_DIR).apply { mkdirs() }
         val path = dir.absolutePath
 
@@ -42,7 +42,14 @@ class ChatRepository @Inject constructor(
         val signerHash = keyStore.installSignerHash()
         val userKey = encryptor.deriveKey(ikm = dek, salt = signerHash, info = USER_KEY_INFO)
 
-        val opened = openOrRebuild(path, dek, userKey)
+        val opened = VaultCompatibility.openOrRebuild(
+            storage = storage,
+            base = path,
+            dek = dek,
+            userKey = userKey,
+            encryptor = encryptor,
+            tag = "ChatRepository",
+        )
         if (!opened) throw SecurityException("Failed to open encrypted chat_store vault")
 
         storage.ensureCollection(COL_CHATS)
@@ -50,16 +57,28 @@ class ChatRepository @Inject constructor(
         storage.addIndex(COL_CHATS, TAG_ID, HexStorage.WIRE_BYTES)
         storage.addIndex(COL_MESSAGES, TAG_MSG_ID, HexStorage.WIRE_BYTES)
         storage.addIndex(COL_MESSAGES, TAG_MSG_CHAT_ID, HexStorage.WIRE_BYTES)
+        migrateLegacyPlaintextIfNeeded()
         refresh()
     }
 
-    private fun openOrRebuild(base: String, dek: ByteArray, userKey: ByteArray): Boolean {
-        if (storage.exists(base)) {
-            if (storage.openEncrypted(base, dek, userKey, encryptor)) return true
-            File(base).deleteRecursively()
-            File(base).mkdirs()
+    private fun migrateLegacyPlaintextIfNeeded() {
+        if (!LegacyPlaintextMigrator.hasPendingChats()) return
+        if (storage.getAll(COL_CHATS).isNotEmpty() || storage.getAll(COL_MESSAGES).isNotEmpty()) return
+
+        val chats = LegacyPlaintextMigrator.takeChats()
+        val messages = LegacyPlaintextMigrator.takeMessages()
+        var ok = true
+        chats.forEach { rec ->
+            if (runCatching { storage.put(COL_CHATS, rec) }.getOrDefault(0) <= 0) ok = false
         }
-        return storage.createEncrypted(base, dek, userKey, encryptor)
+        messages.forEach { rec ->
+            if (runCatching { storage.put(COL_MESSAGES, rec) }.getOrDefault(0) <= 0) ok = false
+        }
+        if (chats.isNotEmpty()) storage.flush(COL_CHATS)
+        if (messages.isNotEmpty()) storage.flush(COL_MESSAGES)
+        if (ok) {
+            File(context.filesDir, LEGACY_PLAINTEXT_DIR).deleteRecursively()
+        }
     }
 
     fun refresh() {

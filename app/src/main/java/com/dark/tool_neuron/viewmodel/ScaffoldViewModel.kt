@@ -47,8 +47,9 @@ class ScaffoldViewModel @Inject constructor(
 
     val shouldLock: StateFlow<Boolean> = combine(
         session.active,
+        session.clearSignals,
         MutableStateFlow(security.isLockEnabled),
-    ) { active, _ ->
+    ) { active, _, _ ->
         security.isLockEnabled && !active
     }.stateIn(
         scope = viewModelScope,

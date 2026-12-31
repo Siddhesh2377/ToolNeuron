@@ -19,6 +19,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "ServerBridge"
+private const val MAX_TEXT_MESSAGES_CHARS = 1_000_000
 
 class ServerInferenceBridge(
     private val registry: ServerEngineRegistry,
@@ -38,9 +39,13 @@ class ServerInferenceBridge(
     ): Boolean {
         val params = runCatching { JSONObject(paramsJson) }.getOrDefault(JSONObject())
         val maxTokens = params.optInt("max_tokens", DEFAULT_MAX_TOKENS).coerceAtLeast(1)
+        val isVlm = imagePaths.isNotEmpty()
+        if (!isVlm && messagesJson.length > MAX_TEXT_MESSAGES_CHARS) {
+            NativeServer.nativeFeedError(genId, "Prompt exceeds maximum text size")
+            return true
+        }
         val (systemPrompt, forwardedMessages) = splitSystemMessages(messagesJson)
 
-        val isVlm = imagePaths.isNotEmpty()
         val job = scope.launch {
             try {
                 if (isVlm) {

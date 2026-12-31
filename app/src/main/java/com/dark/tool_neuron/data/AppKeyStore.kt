@@ -9,6 +9,7 @@ import android.security.keystore.KeyProperties
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.KeyStore
@@ -45,19 +46,47 @@ class AppKeyStore @Inject constructor(
     @Synchronized
     fun unwrapOrCreateDek(): ByteArray {
         cachedDek?.let { return it }
-        val fromDisk = bootstrapFile.exists()
-        val dek = if (fromDisk) {
-            val blob = readBlob() ?: throw SecurityException("corrupt bootstrap blob")
-            unwrap(blob.iv, blob.ct)
-        } else {
-            val fresh = ByteArray(DEK_LEN)
-            SecureRandom().nextBytes(fresh)
-            val (iv, ct) = wrap(fresh)
-            writeBlob(Blob(iv, ct))
-            fresh
+        if (bootstrapFile.exists()) {
+            val existing = runCatching {
+                val blob = readBlob() ?: error("missing blob")
+                unwrap(blob.iv, blob.ct)
+            }.getOrNull()
+            if (existing != null && existing.size == DEK_LEN) {
+                cachedDek = existing
+                return existing
+            }
+            Log.w(TAG, "bootstrap blob unreadable; preserving user files and resetting vault key")
+            quarantineBootstrap()
         }
-        cachedDek = dek
-        return dek
+        val fresh = ByteArray(DEK_LEN)
+        SecureRandom().nextBytes(fresh)
+        val wrapped = try {
+            wrap(fresh)
+        } catch (t: Throwable) {
+            Log.w(TAG, "keystore key unusable; regenerating vault wrapping key", t)
+            deleteKeystoreAlias()
+            wrap(fresh)
+        }
+        writeBlob(Blob(wrapped.first, wrapped.second))
+        cachedDek = fresh
+        return fresh
+    }
+
+    private fun quarantineBootstrap() {
+        cachedDek = null
+        bootstrapDir.mkdirs()
+        val backup = File(bootstrapDir, "$BOOTSTRAP_FILE.unreadable.${System.currentTimeMillis()}")
+        if (bootstrapFile.exists() && !bootstrapFile.renameTo(backup)) {
+            bootstrapFile.delete()
+        }
+    }
+
+    private fun deleteKeystoreAlias() {
+        try {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (ks.containsAlias(KEY_ALIAS)) ks.deleteEntry(KEY_ALIAS)
+        } catch (_: Throwable) {
+        }
     }
 
     fun installSignerHash(): ByteArray {
@@ -93,12 +122,27 @@ class AppKeyStore @Inject constructor(
     fun wipe() {
         cachedDek = null
         cachedSignerHash = null
-        context.filesDir.listFiles()?.forEach { it.deleteRecursively() }
-        context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+        context.filesDir.listFiles()?.forEach { deleteLockedTree(it) }
+        context.cacheDir.listFiles()?.forEach { deleteLockedTree(it) }
         try {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
             if (ks.containsAlias(KEY_ALIAS)) ks.deleteEntry(KEY_ALIAS)
         } catch (_: Throwable) {
+        }
+    }
+
+    private fun deleteLockedTree(file: File) {
+        if (!file.exists()) return
+        if (file.isDirectory) {
+            file.setWritable(true, true)
+            file.setReadable(true, true)
+            file.setExecutable(true, true)
+            file.listFiles()?.forEach { deleteLockedTree(it) }
+        } else {
+            file.setWritable(true, true)
+        }
+        if (file.exists() && !file.deleteRecursively()) {
+            Log.w(TAG, "Failed to delete ${file.absolutePath}")
         }
     }
 
@@ -167,7 +211,10 @@ class AppKeyStore @Inject constructor(
         buf.put(b.ct)
         val masked = xorMask(buf.array())
         val tmp = File(bootstrapDir, "$BOOTSTRAP_FILE.tmp")
-        tmp.writeBytes(masked)
+        FileOutputStream(tmp).use { out ->
+            out.write(masked)
+            out.fd.sync()
+        }
         if (!tmp.renameTo(bootstrapFile)) {
             bootstrapFile.writeBytes(masked)
             tmp.delete()
@@ -234,13 +281,16 @@ class AppKeyStore @Inject constructor(
         val prefsStale = prefsDir.exists() && (prefsDir.listFiles()?.isNotEmpty() == true)
         if (!bootstrapStale && !prefsStale) return
         bootstrapDir.listFiles()?.forEach { if (it.name != BOOTSTRAP_FILE) it.delete() }
-        if (prefsDir.exists()) prefsDir.listFiles()?.forEach { it.delete() }
+        if (prefsDir.exists()) {
+            val backup = File(context.filesDir, "app_prefs.unreadable.${System.currentTimeMillis()}")
+            if (!prefsDir.renameTo(backup)) prefsDir.listFiles()?.forEach { it.delete() }
+        }
         try {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
             if (ks.containsAlias(KEY_ALIAS)) ks.deleteEntry(KEY_ALIAS)
         } catch (_: Throwable) {
         }
-        Log.i(TAG, "migrated: wiped stale bootstrap + prefs, keystore alias reset")
+        Log.i(TAG, "migrated: stale bootstrap quarantined, prefs preserved, keystore alias reset")
     }
 
     companion object {

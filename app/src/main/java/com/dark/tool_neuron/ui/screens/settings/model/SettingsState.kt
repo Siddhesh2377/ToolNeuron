@@ -23,6 +23,8 @@ sealed interface SettingsDialog {
         val message: String,
         val minLength: Int,
         val confirmLabel: String = "Save",
+        val confirmEntry: Boolean = false,
+        val errorMessage: String? = null,
         val onSubmit: (String) -> Unit,
     ) : SettingsDialog
 }

@@ -22,6 +22,7 @@ class PluginLoader(private val appContext: Context) {
         }
     }
 
+    @Synchronized
     fun installFromStream(bundle: InputStream): InstalledPlugin {
         val staging = File(pluginsRoot, ".staging-${System.nanoTime()}")
         try {
@@ -32,13 +33,17 @@ class PluginLoader(private val appContext: Context) {
             }
             val parsed = PluginManifestParser.parse(manifestFile.readText())
             val dest = rootDirFor(parsed.id)
-            if (dest.exists()) dest.deleteRecursively()
+            if (dest.exists()) {
+                PluginBundle.unlockForDelete(dest)
+                dest.deleteRecursively()
+            }
             if (!staging.renameTo(dest)) {
                 staging.copyRecursively(dest, overwrite = true)
                 staging.deleteRecursively()
             }
             return loadInstalled(dest)
         } catch (t: Throwable) {
+            PluginBundle.unlockForDelete(staging)
             staging.deleteRecursively()
             throw t
         }

@@ -679,7 +679,7 @@ object InferenceClient {
             val result = ensureBound().loadTtsModel(configJson)
             _isTtsLoaded.value = result
             result
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.e(TAG, "loadTtsModel failed", e)
             false
         }
@@ -706,7 +706,7 @@ object InferenceClient {
             val result = ensureBound().loadSttModel(configJson)
             _isSttLoaded.value = result
             result
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.e(TAG, "loadSttModel failed", e)
             false
         }

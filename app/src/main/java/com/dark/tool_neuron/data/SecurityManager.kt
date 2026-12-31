@@ -60,7 +60,30 @@ class SecurityManager @Inject constructor(
 
         val pin = password.toByteArray(Charsets.UTF_8)
         try {
-            if (state.hasPanic) {
+            // Check the real PIN first so a legacy state where the panic PIN
+            // equals the real PIN still unlocks instead of wiping the vault.
+            val realToken = AuthNative.verify(pin, state.salt, state.hash)
+            val realMatched = realToken != null
+            if (realToken != null) {
+                val lockedOut = state.nextAttemptAtMs > nowMs && !clockRolledBack
+                if (!lockedOut && !clockRolledBack) {
+                    session.set(realToken)
+                    prefs.writeAuthState(
+                        state.copy(
+                            failedAttempts = 0,
+                            nextAttemptAtMs = 0L,
+                            lastSeenNowMs = maxOf(nowMs, state.lastSeenNowMs),
+                        ),
+                    )
+                    return VerifyResult.Success
+                }
+                encryptor.secureWipe(realToken)
+                if (lockedOut) {
+                    return VerifyResult.LockedOut(state.nextAttemptAtMs)
+                }
+            }
+
+            if (!realMatched && state.hasPanic) {
                 val panicToken = AuthNative.verify(pin, state.panicSalt, state.panicHash)
                 if (panicToken != null) {
                     encryptor.secureWipe(panicToken)
@@ -71,22 +94,6 @@ class SecurityManager @Inject constructor(
 
             if (state.nextAttemptAtMs > nowMs && !clockRolledBack) {
                 return VerifyResult.LockedOut(state.nextAttemptAtMs)
-            }
-
-            val token = AuthNative.verify(pin, state.salt, state.hash)
-            if (token != null && !clockRolledBack) {
-                session.set(token)
-                prefs.writeAuthState(
-                    state.copy(
-                        failedAttempts = 0,
-                        nextAttemptAtMs = 0L,
-                        lastSeenNowMs = maxOf(nowMs, state.lastSeenNowMs),
-                    ),
-                )
-                return VerifyResult.Success
-            }
-            if (token != null) {
-                encryptor.secureWipe(token)
             }
 
             val bump = if (clockRolledBack) 2 else 1
@@ -112,16 +119,24 @@ class SecurityManager @Inject constructor(
         }
     }
 
-    fun setPanicPin(panicPin: String): Boolean {
+    fun setPanicPin(panicPin: String): PanicPinResult {
         val current = prefs.readAuthState()
-        if (current.securityMode != AppPreferences.SECURITY_APP_PASSWORD) return false
+        if (current.securityMode != AppPreferences.SECURITY_APP_PASSWORD) {
+            return PanicPinResult.NO_LOCK
+        }
+        if (panicPin.length < MIN_PIN_LENGTH) return PanicPinResult.INVALID
 
         val pinBytes = panicPin.toByteArray(Charsets.UTF_8)
         try {
+            val realToken = AuthNative.verify(pinBytes, current.salt, current.hash)
+            if (realToken != null) {
+                encryptor.secureWipe(realToken)
+                return PanicPinResult.SAME_AS_REAL
+            }
             val result = AuthNative.setup(pinBytes)
             prefs.writeAuthState(current.copy(panicSalt = result.salt, panicHash = result.hash))
             encryptor.secureWipe(result.hash)
-            return true
+            return PanicPinResult.OK
         } finally {
             encryptor.secureWipe(pinBytes)
         }
@@ -160,7 +175,10 @@ class SecurityManager @Inject constructor(
         keyStore.wipe()
     }
 
+    enum class PanicPinResult { OK, SAME_AS_REAL, INVALID, NO_LOCK }
+
     companion object {
         private const val CLOCK_SKEW_GRACE_MS = 5 * 60_000L
+        private const val MIN_PIN_LENGTH = 6
     }
 }

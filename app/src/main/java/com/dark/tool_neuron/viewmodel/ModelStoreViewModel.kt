@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.security.MessageDigest
@@ -59,6 +60,12 @@ data class RepoGroupInfo(
     val displayName: String,
     val author: String,
     val modelCount: Int,
+)
+
+data class PendingModelImport(
+    val uri: Uri,
+    val name: String,
+    val size: Long,
 )
 
 @HiltViewModel
@@ -88,6 +95,23 @@ class ModelStoreViewModel @Inject constructor(
 
     private val _selectedTab = MutableStateFlow(StoreTab.MODELS)
     val selectedTab: StateFlow<StoreTab> = _selectedTab.asStateFlow()
+
+    private val _pendingImport = MutableStateFlow<PendingModelImport?>(null)
+    val pendingImport: StateFlow<PendingModelImport?> = _pendingImport.asStateFlow()
+
+    fun setPendingImport(uri: Uri, name: String, size: Long) {
+        _pendingImport.value = PendingModelImport(uri, name, size)
+    }
+
+    fun clearPendingImport() {
+        _pendingImport.value = null
+    }
+
+    fun importPendingModel(providerType: ProviderType) {
+        val pending = _pendingImport.value ?: return
+        importLocalModel(pending.uri, pending.name, pending.size, providerType)
+        _pendingImport.value = null
+    }
 
     private val _models = MutableStateFlow<List<HuggingFaceModel>>(emptyList())
     val models: StateFlow<List<HuggingFaceModel>> = _models.asStateFlow()
@@ -177,6 +201,7 @@ class ModelStoreViewModel @Inject constructor(
     val explorerError: StateFlow<String?> = _explorerError.asStateFlow()
 
     private var explorerSearchJob: Job? = null
+    private val downloadJobs = mutableMapOf<String, Job>()
 
     init {
         loadDeviceInfo()
@@ -184,6 +209,14 @@ class ModelStoreViewModel @Inject constructor(
     }
 
     fun selectTab(tab: StoreTab) { _selectedTab.value = tab }
+
+    fun browseModelType(type: String?) {
+        clearAllFilters()
+        _selectedTab.value = StoreTab.MODELS
+        _selectedRepository.value = null
+        _selectedModelType.value = type
+        applyAllFilters()
+    }
 
     fun selectRepository(repoKey: String?) { _selectedRepository.value = repoKey }
 
@@ -267,7 +300,11 @@ class ModelStoreViewModel @Inject constructor(
         }
 
         _selectedModelType.value?.let { type ->
-            filtered = filtered.filter { it.modelType == type }
+            filtered = when (type) {
+                "vlm" -> filtered.filter { it.isVlm }
+                "voice" -> filtered.filter { it.modelType == "tts" || it.modelType == "stt" }
+                else -> filtered.filter { it.modelType == type }
+            }
         }
 
         _executionTarget.value?.let { target ->
@@ -382,6 +419,12 @@ class ModelStoreViewModel @Inject constructor(
     companion object {
         val QUICK_START_QUANT_PRIORITY = listOf("Q4_K_M", "Q4_K_S", "Q4_0", "Q5_K_M", "Q5_K_S", "Q8_0")
 
+        private val TERMINAL_DOWNLOAD_STATES = setOf(
+            HxdStatus.COMPLETED,
+            HxdStatus.FAILED,
+            HxdStatus.CANCELLED,
+        )
+
         const val PACK_CHAT_ONLY = "pack_chat_only"
         const val PACK_CHAT_VOICE = "pack_chat_voice"
         const val PACK_LARGE_CHAT_VOICE = "pack_large_chat_voice"
@@ -407,7 +450,7 @@ class ModelStoreViewModel @Inject constructor(
     private data class PackEntry(val id: String, val kind: PackEntryKind)
 
     fun downloadModel(model: HuggingFaceModel) {
-        if (_downloadIds.value.containsKey(model.id)) return
+        if (_downloadIds.value.containsKey(model.id) || model.id in _extractingIds.value) return
 
         val destFile = when {
             model.isMmproj && model.repoPath.isNotBlank() ->
@@ -429,48 +472,59 @@ class ModelStoreViewModel @Inject constructor(
 
         val hxdId = HxdManager.enqueue(context, model.fileUri, destFile.absolutePath)
         downloadCoordinator.registerLabel(hxdId, model.name, downloadTypeOf(model))
+        downloadJobs.remove(model.id)?.cancel()
         _downloadIds.value = _downloadIds.value + (model.id to hxdId)
         _downloadStates.value = _downloadStates.value + (model.id to
             HxdState(hxdId, model.fileUri, destFile.absolutePath, 0L, -1L, 0L, HxdStatus.QUEUED))
 
-        viewModelScope.launch(Dispatchers.IO) {
-            HxdManager.observe(hxdId).collect { state ->
-                if (state == null) return@collect
-                _downloadStates.value = _downloadStates.value + (model.id to state)
-
-                when (state.status) {
-                    HxdStatus.COMPLETED -> {
-                        if (model.isMmproj) {
-                            finalizeMmprojDownload(model, destFile)
-                        } else if (model.isVlm && model.mmprojFileUri.isNotBlank()) {
-                            val mmprojFile = modelRepo.vlmMmprojFile(model.repoPath, model.mmprojFileName)
-                            finalizeVlmDownload(model, destFile, mmprojFile)
-                        } else if (model.modelType == "tts" || model.modelType == "stt") {
-                            finalizeVoiceDownload(model, destFile)
-                        } else if (model.modelType == "image_gen") {
-                            finalizeImageGenDownload(model, destFile)
-                        } else if (model.modelType == "image_upscaler") {
-                            finalizeImageUpscalerDownload(model, destFile)
-                        } else {
-                            finalizeNonVlmDownload(model, destFile)
-                        }
-                    }
-                    HxdStatus.FAILED -> {
-                        _downloadIds.value = _downloadIds.value - model.id
-                    }
-                    HxdStatus.CANCELLED -> {
-                        _downloadIds.value = _downloadIds.value - model.id
-                        _downloadStates.value = _downloadStates.value - model.id
-                    }
-                    else -> {}
+        downloadJobs[model.id] = viewModelScope.launch(Dispatchers.IO) {
+            HxdManager.observe(hxdId)
+                .transformWhile { state ->
+                    if (state != null) emit(state)
+                    state != null && state.status !in TERMINAL_DOWNLOAD_STATES
                 }
-            }
+                .collect { state ->
+                    if (_downloadIds.value[model.id] != hxdId) return@collect
+                    _downloadStates.value = _downloadStates.value + (model.id to state)
+
+                    when (state.status) {
+                        HxdStatus.COMPLETED -> {
+                            if (model.isMmproj) {
+                                finalizeMmprojDownload(model, destFile, hxdId)
+                            } else if (model.isVlm && model.mmprojFileUri.isNotBlank()) {
+                                val mmprojFile = modelRepo.vlmMmprojFile(model.repoPath, model.mmprojFileName)
+                                finalizeVlmDownload(model, destFile, mmprojFile, hxdId)
+                            } else if (model.modelType == "tts" || model.modelType == "stt") {
+                                finalizeVoiceDownload(model, destFile, hxdId)
+                            } else if (model.modelType == "image_gen") {
+                                finalizeImageGenDownload(model, destFile, hxdId)
+                            } else if (model.modelType == "image_upscaler") {
+                                finalizeImageUpscalerDownload(model, destFile, hxdId)
+                            } else {
+                                finalizeNonVlmDownload(model, destFile, hxdId)
+                            }
+                        }
+                        HxdStatus.FAILED -> {
+                            clearDownloadTracking(model.id, hxdId)
+                        }
+                        HxdStatus.CANCELLED -> {
+                            clearDownloadTracking(model.id, hxdId)
+                        }
+                        else -> {}
+                    }
+                }
         }
     }
 
-    private fun finalizeMmprojDownload(model: HuggingFaceModel, destFile: java.io.File) {
-        _downloadIds.value = _downloadIds.value - model.id
-        _downloadStates.value = _downloadStates.value - model.id
+    private fun clearDownloadTracking(modelId: String, hxdId: Int) {
+        if (_downloadIds.value[modelId] == hxdId) {
+            _downloadIds.value = _downloadIds.value - modelId
+            _downloadStates.value = _downloadStates.value - modelId
+        }
+    }
+
+    private fun finalizeMmprojDownload(model: HuggingFaceModel, destFile: java.io.File, hxdId: Int) {
+        clearDownloadTracking(model.id, hxdId)
         _installedMmprojIds.value = _installedMmprojIds.value + model.id
     }
 
@@ -484,7 +538,7 @@ class ModelStoreViewModel @Inject constructor(
         _installedMmprojIds.value = installed
     }
 
-    private fun finalizeVoiceDownload(model: HuggingFaceModel, archive: java.io.File) {
+    private fun finalizeVoiceDownload(model: HuggingFaceModel, archive: java.io.File, hxdId: Int) {
         viewModelScope.launch(Dispatchers.IO) {
             _extractingIds.value = _extractingIds.value + model.id
             installProgress.extractStarted(model.id)
@@ -535,14 +589,13 @@ class ModelStoreViewModel @Inject constructor(
             } finally {
                 _extractingIds.value = _extractingIds.value - model.id
                 _extractingFile.value = _extractingFile.value - model.id
-                _downloadIds.value = _downloadIds.value - model.id
-                _downloadStates.value = _downloadStates.value - model.id
+                clearDownloadTracking(model.id, hxdId)
                 installProgress.extractFinished(model.id)
             }
         }
     }
 
-    private fun finalizeImageGenDownload(model: HuggingFaceModel, archive: java.io.File) {
+    private fun finalizeImageGenDownload(model: HuggingFaceModel, archive: java.io.File, hxdId: Int) {
         viewModelScope.launch(Dispatchers.IO) {
             _extractingIds.value = _extractingIds.value + model.id
             installProgress.extractStarted(model.id)
@@ -583,14 +636,13 @@ class ModelStoreViewModel @Inject constructor(
             } finally {
                 _extractingIds.value = _extractingIds.value - model.id
                 _extractingFile.value = _extractingFile.value - model.id
-                _downloadIds.value = _downloadIds.value - model.id
-                _downloadStates.value = _downloadStates.value - model.id
+                clearDownloadTracking(model.id, hxdId)
                 installProgress.extractFinished(model.id)
             }
         }
     }
 
-    private fun finalizeImageUpscalerDownload(model: HuggingFaceModel, destFile: java.io.File) {
+    private fun finalizeImageUpscalerDownload(model: HuggingFaceModel, destFile: java.io.File, hxdId: Int) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 if (!destFile.exists()) {
@@ -606,8 +658,7 @@ class ModelStoreViewModel @Inject constructor(
                     ),
                 )
             } finally {
-                _downloadIds.value = _downloadIds.value - model.id
-                _downloadStates.value = _downloadStates.value - model.id
+                clearDownloadTracking(model.id, hxdId)
             }
         }
     }
@@ -686,7 +737,7 @@ class ModelStoreViewModel @Inject constructor(
         }
     }
 
-    private fun finalizeNonVlmDownload(model: HuggingFaceModel, destFile: java.io.File) {
+    private fun finalizeNonVlmDownload(model: HuggingFaceModel, destFile: java.io.File, hxdId: Int) {
         val provider = when (model.modelType) {
             "tts" -> ProviderType.TTS
             "stt" -> ProviderType.STT
@@ -704,14 +755,14 @@ class ModelStoreViewModel @Inject constructor(
         ) {
             modelRepo.setActive(model.id)
         }
-        _downloadIds.value = _downloadIds.value - model.id
-        _downloadStates.value = _downloadStates.value - model.id
+        clearDownloadTracking(model.id, hxdId)
     }
 
     private fun finalizeVlmDownload(
         model: HuggingFaceModel,
         baseFile: java.io.File,
         mmprojFile: java.io.File,
+        hxdId: Int,
     ) {
         modelRepo.insert(ModelInfo(
             id = model.id, name = model.name,
@@ -719,8 +770,7 @@ class ModelStoreViewModel @Inject constructor(
             providerType = ProviderType.GGUF,
             fileSize = if (model.sizeBytes > 0) model.sizeBytes else baseFile.length(),
         ))
-        _downloadIds.value = _downloadIds.value - model.id
-        _downloadStates.value = _downloadStates.value - model.id
+        clearDownloadTracking(model.id, hxdId)
     }
 
     private fun downloadTypeOf(model: HuggingFaceModel): String = when {
@@ -731,9 +781,18 @@ class ModelStoreViewModel @Inject constructor(
     }
 
     fun cancelDownload(modelId: String) {
-        _downloadIds.value[modelId]?.let { HxdManager.cancel(it) }
+        downloadJobs.remove(modelId)?.cancel()
+        val hxdId = _downloadIds.value[modelId]
+        val destPath = _downloadStates.value[modelId]?.destPath
         _downloadIds.value = _downloadIds.value - modelId
         _downloadStates.value = _downloadStates.value - modelId
+        if (hxdId != null) {
+            HxdManager.cancel(hxdId)
+            if (!destPath.isNullOrBlank()) {
+                java.io.File("$destPath.hxd_tmp").delete()
+                java.io.File(destPath).delete()
+            }
+        }
     }
 
 
@@ -791,6 +850,8 @@ class ModelStoreViewModel @Inject constructor(
         viewModelScope.launch { modelSession.load(info) }
     }
 
+
+    suspend fun validateNewRepository(repo: HFRepository): ValidationResult = validator.validate(repo)
 
     fun addRepository(repo: HFRepository) {
         viewModelScope.launch { repoDataStore.addRepository(repo); loadModels() }

@@ -462,6 +462,14 @@ namespace tn::server {
         });
 
         server_->Post("/v1/chat/completions", [](const httplib::Request& req, httplib::Response& res) {
+            constexpr size_t kMaxTextBodyBytes = 1024 * 1024;
+            if (req.body.size() > kMaxTextBodyBytes &&
+                req.body.find("\"image_url\"") == std::string::npos) {
+                respond_error(res, 413, "request_too_large",
+                              "request body exceeds the 1 MB text limit",
+                              "invalid_request_error");
+                return;
+            }
             auto parsed = oai::parse_chat_request(req.body);
             if (!parsed.ok) {
                 respond_error(res, parsed.status, parsed.error_code, parsed.error_message, "invalid_request_error");

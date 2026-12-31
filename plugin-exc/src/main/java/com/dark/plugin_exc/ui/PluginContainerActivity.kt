@@ -57,6 +57,11 @@ class PluginContainerActivity : ComponentActivity() {
         }
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        host?.onUserLeaveHint()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -80,6 +85,7 @@ class PluginContainerActivity : ComponentActivity() {
 
     interface Host {
         val executor: PluginExecutor
+        fun onUserLeaveHint() {}
     }
 
     companion object {

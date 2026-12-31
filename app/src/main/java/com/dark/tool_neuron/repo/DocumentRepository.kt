@@ -6,6 +6,8 @@ import com.dark.hxs.HexStorage
 import com.dark.hxs.HxsRecord
 import com.dark.hxs_encryptor.HxsEncryptor
 import com.dark.tool_neuron.data.AppKeyStore
+import com.dark.tool_neuron.data.LegacyPlaintextMigrator
+import com.dark.tool_neuron.data.VaultCompatibility
 import com.dark.tool_neuron.model.ChatDocument
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -28,7 +30,15 @@ class DocumentRepository @Inject constructor(
         val signerHash = keyStore.installSignerHash()
         val userKey = encryptor.deriveKey(ikm = dek, salt = signerHash, info = USER_KEY_INFO)
 
-        val opened = openOrRebuild(secureBase, dek, userKey)
+        val opened = VaultCompatibility.openOrRebuild(
+            storage = storage,
+            base = secureBase,
+            dek = dek,
+            userKey = userKey,
+            encryptor = encryptor,
+            legacyInfo = LEGACY_USER_KEY_INFO,
+            tag = "DocumentRepository",
+        )
         if (!opened) throw SecurityException("Failed to open encrypted chat_documents vault")
 
         storage.ensureCollection(COLLECTION)
@@ -38,45 +48,20 @@ class DocumentRepository @Inject constructor(
         migrateLegacyPlaintextIfNeeded()
     }
 
-    private fun openOrRebuild(base: String, dek: ByteArray, userKey: ByteArray): Boolean {
-        if (storage.exists(base)) {
-            if (storage.openEncrypted(base, dek, userKey, encryptor)) return true
-            File(base).deleteRecursively()
-            File(base).mkdirs()
-        }
-        return storage.createEncrypted(base, dek, userKey, encryptor)
-    }
-
     private fun migrateLegacyPlaintextIfNeeded() {
-        val legacyDir = File(context.filesDir, LEGACY_DIR)
-        if (!legacyDir.isDirectory) return
-        val legacyTopFiles = legacyDir.listFiles { f -> f.isFile } ?: return
-        if (legacyTopFiles.isEmpty()) return
+        if (!LegacyPlaintextMigrator.hasPendingDocs()) return
+        if (storage.getAll(COLLECTION).isNotEmpty()) return
 
-        val legacy = HexStorage()
-        try {
-            if (!legacy.exists(legacyDir.absolutePath)) return
-            if (!legacy.openPlaintext(legacyDir.absolutePath)) return
-
-            val records = runCatching { legacy.getAll(COLLECTION) }.getOrNull().orEmpty()
-            if (records.isEmpty()) {
-                legacyTopFiles.forEach { runCatching { it.delete() } }
-                return
-            }
-
-            var migrated = 0
-            records.forEach { rec ->
-                val doc = runCatching { rec.toChatDocument() }.getOrNull() ?: return@forEach
-                runCatching { addDocument(doc) }.onSuccess { migrated++ }
-            }
-            Log.i(TAG, "Migrated $migrated/${records.size} legacy doc records")
-            if (migrated == records.size) {
-                legacyTopFiles.forEach { runCatching { it.delete() } }
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "Legacy migration failed", t)
-        } finally {
-            runCatching { legacy.close() }
+        val records = LegacyPlaintextMigrator.takeDocs()
+        val docs = records.mapNotNull { rec -> runCatching { rec.toChatDocument() }.getOrNull() }
+        var migrated = 0
+        docs.forEach { doc ->
+            runCatching { addDocument(doc) }.onSuccess { migrated++ }
+        }
+        Log.i(TAG, "Migrated $migrated/${records.size} legacy doc records")
+        if (migrated == records.size) {
+            val legacyDir = File(context.filesDir, LEGACY_DIR)
+            legacyDir.listFiles { f -> f.isFile }?.forEach { runCatching { it.delete() } }
         }
     }
 
@@ -136,6 +121,7 @@ class DocumentRepository @Inject constructor(
         private const val LEGACY_DIR = "chat_documents"
 
         private const val USER_KEY_INFO = "tn.chat_documents.user_key.v2"
+        private const val LEGACY_USER_KEY_INFO = "tn.chat_documents.user_key.v1"
 
         private const val TAG_ID = 1
         private const val TAG_CHAT_ID = 2

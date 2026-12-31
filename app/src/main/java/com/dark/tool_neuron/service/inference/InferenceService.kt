@@ -638,7 +638,7 @@ class InferenceService : Service() {
                     )
                     tts = OfflineTts.fromFile(ttsConfig)
                     true
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     Log.e(TAG, "Failed to load TTS model", e)
                     captureKt("loadTtsModel", configJson.take(200), "TTS",
                         e.message ?: e.javaClass.simpleName)
@@ -662,7 +662,7 @@ class InferenceService : Service() {
                 try {
                     val audio = tts?.generate(text, sid = speakerId, speed = speed)
                     audio?.samples
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     Log.e(TAG, "TTS synthesis failed", e)
                     captureKt("synthesize", "speakerId=$speakerId speed=$speed", "TTS",
                         e.message ?: e.javaClass.simpleName)
@@ -694,7 +694,7 @@ class InferenceService : Service() {
                     }
                     stt = OfflineRecognizer.fromFile(recognizerConfig)
                     true
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     Log.e(TAG, "Failed to load STT model", e)
                     captureKt("loadSttModel", configJson.take(200), "STT",
                         e.message ?: e.javaClass.simpleName)
@@ -755,7 +755,7 @@ class InferenceService : Service() {
                     val result = recognizer.getResult(stream).text
                     stream.close()
                     result
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     Log.e(TAG, "STT recognition failed", e)
                     captureKt("recognize", "sampleRate=$sampleRate", "STT", e.message ?: e.javaClass.simpleName)
                     null
@@ -960,7 +960,11 @@ class InferenceService : Service() {
                 sdInitialized = true
                 true
             } catch (e: Throwable) {
-                captureKt("sdEnsureRuntime", "tar=$tarXzSourcePath", "SD", e.message ?: e.javaClass.simpleName)
+                val detail = e.message ?: e.javaClass.simpleName
+                captureKt("sdEnsureRuntime", "tar=$tarXzSourcePath", "SD", detail)
+                broadcastRuntimeSetup(
+                    RuntimeSetupState.Error("Image runtime failed to initialize: $detail")
+                )
                 false
             }
         }
@@ -1046,11 +1050,20 @@ class InferenceService : Service() {
         }
 
         override fun sdStop() {
-            try { sdManager.stopBackend() } catch (_: Throwable) {}
+            var setup: RuntimeSetupState? = null
+            try {
+                sdManager.stopBackend()
+                setup = sdManager.runtimeSetupState.value
+            } catch (_: Throwable) {
+            }
+            if (!sdInitialized && setup !is RuntimeSetupState.Complete) {
+                broadcastRuntimeSetup(RuntimeSetupState.Error("Runtime initialization stopped"))
+            }
         }
 
         override fun sdCleanup() {
             try { sdManager.cleanup() } catch (_: Throwable) {}
+            sdInitialized = false
         }
 
         override fun sdIsBackendRunning(): Boolean =
@@ -1317,7 +1330,8 @@ class InferenceService : Service() {
             val abis = Build.SUPPORTED_ABIS.joinToString(",")
             val features = readCpuFeatures()
             val totalMb = readMemTotalBytes() / (1024 * 1024)
-            Log.i(TAG, "device profile: model=${Build.MODEL} soc=${Build.SOC_MODEL} abis=$abis ramMb=$totalMb features=$features")
+            val soc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else "unknown"
+            Log.i(TAG, "device profile: model=${Build.MODEL} soc=$soc abis=$abis ramMb=$totalMb features=$features")
         } catch (t: Throwable) {
             Log.w(TAG, "logDeviceProfile failed: ${t.message}")
         }

@@ -82,6 +82,7 @@ fun TNavigation(
     onSetupComplete: () -> Unit = {},
     onModelSetupComplete: () -> Unit = {},
     onRagSetupComplete: () -> Unit = {},
+    onLaunchModelImport: () -> Unit = {},
 ) {
     val transitions = rememberNavTransitions()
 
@@ -119,9 +120,11 @@ fun TNavigation(
             )
         }
         composable(NavScreens.TermsConditions.route) {
+            val canGoBack = navController.previousBackStackEntry != null
             TermsConditionsScreen(
                 innerPadding = innerPadding,
                 onAccept = {},
+                onBack = if (canGoBack) ({ navController.popBackStack() }) else null,
             )
         }
         composable(NavScreens.DevNotes.route) {
@@ -184,6 +187,7 @@ fun TNavigation(
                 onNavigateBack = { navController.popBackStack() },
                 onNavigateToHfExplorer = { navController.navigate(NavScreens.HfExplorer.route) },
                 onNavigateToDownloads = { navController.navigate(NavScreens.Downloads.route) },
+                onLaunchModelImport = onLaunchModelImport,
             )
         }
         composable(NavScreens.Downloads.route) {
@@ -353,14 +357,17 @@ fun TNavigation(
             )
         }
         composable(NavScreens.Storage.route) {
+            val activity = LocalContext.current as ComponentActivity
             val viewModel: StorageViewModel = hiltViewModel()
+            val storeVm: ModelStoreViewModel = hiltViewModel(activity)
             StorageScreen(
                 innerPadding = innerPadding,
                 viewModel = viewModel,
                 onNavigateToModelManager = {
                     navController.navigate(NavScreens.ModelManager.route)
                 },
-                onNavigateToStore = {
+                onNavigateToStore = { modelType ->
+                    storeVm.browseModelType(modelType)
                     navController.navigate(NavScreens.ModelStore.route)
                 },
             )

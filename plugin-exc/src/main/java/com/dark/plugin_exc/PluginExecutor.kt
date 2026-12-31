@@ -33,6 +33,7 @@ class PluginExecutor(
     @Volatile
     var onnxExecutionProvider: String = "cpu"
 
+    @Synchronized
     fun install(stream: InputStream): InstalledPlugin {
         val installed = loader.installFromStream(stream)
         registry.refresh()

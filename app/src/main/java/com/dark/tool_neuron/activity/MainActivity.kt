@@ -7,6 +7,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dark.tool_neuron.data.SecurityManager
+import com.dark.tool_neuron.data.SessionHolder
 import com.dark.tool_neuron.data.ThemeController
 import com.dark.tool_neuron.ui.screens.system_ui.AppScaffold
 import com.dark.tool_neuron.ui.theme.ToolNeuronTheme
@@ -17,6 +19,8 @@ import javax.inject.Inject
 class MainActivity : ComponentActivity() {
 
     @Inject lateinit var themeController: ThemeController
+    @Inject lateinit var security: SecurityManager
+    @Inject lateinit var session: SessionHolder
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,4 +43,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (security.isLockEnabled && !session.isUserLeaveHintSuppressed()) {
+            session.clear()
+        }
+    }
 }

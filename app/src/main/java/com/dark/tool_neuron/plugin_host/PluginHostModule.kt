@@ -7,6 +7,9 @@ import com.dark.plugin_exc.PluginExecutor
 import com.dark.plugin_exc.catalog.PluginCatalogClient
 import com.dark.plugin_exc.ui.PluginContainerActivity
 import com.dark.tool_neuron.data.AppKeyStore
+import com.dark.tool_neuron.data.SecurityManager
+import com.dark.tool_neuron.data.SessionHolder
+import com.dark.tool_neuron.data.VaultCompatibility
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -42,7 +45,14 @@ object PluginHostModule {
         val signerHash = keyStore.installSignerHash()
         val userKey = encryptor.deriveKey(ikm = dek, salt = signerHash, info = USER_KEY_INFO)
 
-        val opened = openOrRebuild(storage, basePath, dek, userKey, encryptor)
+        val opened = VaultCompatibility.openOrRebuild(
+            storage = storage,
+            base = basePath,
+            dek = dek,
+            userKey = userKey,
+            encryptor = encryptor,
+            tag = "PluginStorage",
+        )
         if (!opened) throw SecurityException("Failed to open encrypted plugin_store_v2 vault")
 
         return storage
@@ -62,7 +72,9 @@ object PluginHostModule {
     @Singleton
     fun providePluginContainerHost(
         executor: PluginExecutor,
-    ): PluginContainerHost = PluginContainerHost(executor).also {
+        security: SecurityManager,
+        session: SessionHolder,
+    ): PluginContainerHost = PluginContainerHost(executor, security, session).also {
         PluginContainerActivity.bind(it)
     }
 
@@ -70,22 +82,16 @@ object PluginHostModule {
     @Singleton
     fun providePluginCatalogClient(): PluginCatalogClient = PluginCatalogClient()
 
-    private fun openOrRebuild(
-        storage: HexStorage,
-        basePath: String,
-        dek: ByteArray,
-        userKey: ByteArray,
-        encryptor: HxsEncryptor,
-    ): Boolean {
-        if (storage.exists(basePath)) {
-            if (storage.openEncrypted(basePath, dek, userKey, encryptor)) return true
-            File(basePath).deleteRecursively()
-            File(basePath).mkdirs()
-        }
-        return storage.createEncrypted(basePath, dek, userKey, encryptor)
-    }
 }
 
 class PluginContainerHost internal constructor(
     override val executor: PluginExecutor,
-) : PluginContainerActivity.Host
+    private val security: SecurityManager,
+    private val session: SessionHolder,
+) : PluginContainerActivity.Host {
+    override fun onUserLeaveHint() {
+        if (security.isLockEnabled && !session.isUserLeaveHintSuppressed()) {
+            session.clear()
+        }
+    }
+}

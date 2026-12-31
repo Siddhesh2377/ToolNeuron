@@ -53,6 +53,7 @@ fun ModelStoreScreen(
     onNavigateBack: () -> Unit = {},
     onNavigateToHfExplorer: () -> Unit = {},
     onNavigateToDownloads: () -> Unit = {},
+    onLaunchModelImport: () -> Unit = {},
 ) {
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val filteredModels by viewModel.filteredModels.collectAsStateWithLifecycle()
@@ -212,6 +213,7 @@ fun ModelStoreScreen(
                         onDelete = { viewModel.deleteModel(it) },
                         onLoad = { viewModel.loadModel(it) },
                         onUnload = { viewModel.unloadModel() },
+                        onLaunchModelImport = onLaunchModelImport,
                         viewModel = viewModel
                     )
                     StoreTab.SETTINGS -> SettingsTab(

@@ -70,7 +70,15 @@ bool IntegrityGuard::is_frida_present() {
         char line[512];
         bool found = false;
         while (fgets(line, sizeof(line), f)) {
-            if (strstr(line, port_upper) || strstr(line, port_lower)) {
+            // Skip header; local_address is field 2 and its port is after ':'
+            if (strncmp(line, "sl", 2) == 0) continue;
+            char* colon = strchr(line, ':');
+            if (!colon) continue;
+            // First colon terminates local_address hex; next colon is before port.
+            char* port = strchr(colon + 1, ':');
+            if (!port) continue;
+            if (strncmp(port + 1, port_upper, 4) == 0 ||
+                strncmp(port + 1, port_lower, 4) == 0) {
                 found = true;
                 break;
             }

@@ -26,6 +26,7 @@ fun AppTopBar(
     onActionWindowToggle: () -> Unit,
     onMenuClick: () -> Unit = {},
     onBack: () -> Unit = {},
+    canGoBack: Boolean = false,
     onNavigateToStore: () -> Unit = {},
 ) {
     when (currentRoute) {
@@ -37,7 +38,9 @@ fun AppTopBar(
             onMenuClick = onMenuClick,
             onStoreClick = onNavigateToStore,
         )
-        NavScreens.TermsConditions.route -> TermsConditionsTopBar()
+        NavScreens.TermsConditions.route -> TermsConditionsTopBar(
+            onBack = if (canGoBack) onBack else null,
+        )
         NavScreens.DevNotes.route -> DevNotesTopBar()
         NavScreens.PasswordScreen.route -> PasswordScreenTopBar()
         NavScreens.SetupScreen.route -> SetupScreenTopBar()

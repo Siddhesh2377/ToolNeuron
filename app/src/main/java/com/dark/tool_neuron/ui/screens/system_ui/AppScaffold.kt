@@ -1,5 +1,10 @@
 package com.dark.tool_neuron.ui.screens.system_ui
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.DrawerValue
@@ -18,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -27,6 +33,7 @@ import com.dark.tool_neuron.ui.components.RootWarningDialog
 import com.dark.tool_neuron.ui.navigation.TNavigation
 import com.dark.tool_neuron.ui.screens.home_screen.ChatDrawerContent
 import com.dark.tool_neuron.viewmodel.HomeViewModel
+import com.dark.tool_neuron.viewmodel.ModelStoreViewModel
 import com.dark.tool_neuron.viewmodel.ScaffoldViewModel
 import kotlinx.coroutines.launch
 
@@ -45,6 +52,34 @@ private fun AppScaffoldInner() {
 
     val homeViewModel: HomeViewModel = hiltViewModel()
     val scaffoldViewModel: ScaffoldViewModel = hiltViewModel()
+    val modelStoreViewModel: ModelStoreViewModel = hiltViewModel()
+    val context = LocalContext.current
+    val modelImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            var name = "model.gguf"
+            var size = 0L
+            val cursor = context.contentResolver.query(uri, null, null, null, null)
+            cursor?.use {
+                if (it.moveToFirst()) {
+                    val nameIdx = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = it.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) name = it.getString(nameIdx) ?: "model.gguf"
+                    if (sizeIdx >= 0) size = it.getLong(sizeIdx)
+                }
+            }
+            modelStoreViewModel.setPendingImport(uri, name, size)
+        }
+    }
+    val launchModelImport: () -> Unit = {
+        modelImportLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+    }
     val actionWindowExpanded by homeViewModel.actionWindowExpanded.collectAsStateWithLifecycle()
     val pillState by homeViewModel.pillState.collectAsStateWithLifecycle()
     val chats by homeViewModel.chats.collectAsStateWithLifecycle()
@@ -80,7 +115,7 @@ private fun AppScaffoldInner() {
             currentRoute != NavScreens.IntroScreen.route
         ) {
             navController.navigate(NavScreens.PasswordScreen.route) {
-                popUpTo(0) { inclusive = true }
+                launchSingleTop = true
             }
         }
     }
@@ -158,6 +193,7 @@ private fun AppScaffoldInner() {
                         if (!isExpanded) scope.launch { drawerState.open() }
                     },
                     onBack = { navController.popBackStack() },
+                    canGoBack = navController.previousBackStackEntry != null,
                     onNavigateToStore = { navController.navigate(NavScreens.ModelStore.route) },
                 )
             },
@@ -199,8 +235,12 @@ private fun AppScaffoldInner() {
                 actionWindowExpanded = actionWindowExpanded,
                 onActionWindowDismiss = homeViewModel::collapseActionWindow,
                 onUnlocked = {
-                    navController.navigate(NavScreens.HomeScreen.route) {
-                        popUpTo(NavScreens.PasswordScreen.route) { inclusive = true }
+                    if (navController.previousBackStackEntry != null) {
+                        navController.popBackStack()
+                    } else {
+                        navController.navigate(NavScreens.HomeScreen.route) {
+                            popUpTo(NavScreens.PasswordScreen.route) { inclusive = true }
+                        }
                     }
                 },
                 onSetupComplete = {
@@ -218,7 +258,8 @@ private fun AppScaffoldInner() {
                     navController.navigate(NavScreens.HomeScreen.route) {
                         popUpTo(NavScreens.SetupRag.route) { inclusive = true }
                     }
-                }
+                },
+                onLaunchModelImport = launchModelImport,
             )
         }
     }
