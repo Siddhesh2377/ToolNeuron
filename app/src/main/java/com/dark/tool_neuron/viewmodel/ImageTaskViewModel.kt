@@ -67,7 +67,7 @@ private data class ImageTaskInputs(
     val supportedResolutions: List<Pair<Int, Int>> = emptyList(),
 )
 
-enum class RuntimePhase { NEEDS_DOWNLOAD, DOWNLOADING, READY_TO_INITIALIZE, INITIALIZING, READY }
+enum class RuntimePhase { NEEDS_DOWNLOAD, DOWNLOADING, READY_TO_INITIALIZE, INITIALIZING, READY, FAILED }
 
 sealed class ModelLoadPhase {
     object Idle : ModelLoadPhase()
@@ -208,6 +208,7 @@ class ImageTaskViewModel @Inject constructor(
         val runtimeReady = runtime is RuntimeSetupState.Complete
         val runtimePhase = when {
             runtimeReady -> RuntimePhase.READY
+            runtime is RuntimeSetupState.Error -> RuntimePhase.FAILED
             runtime is RuntimeSetupState.CopyingAsset
                 || runtime is RuntimeSetupState.Extracting
                 || runtime is RuntimeSetupState.CopyingSafetyChecker
@@ -574,7 +575,11 @@ class ImageTaskViewModel @Inject constructor(
 
     fun cancel() {
         Log.d(TAG, "cancel")
-        imageGen.cancelGeneration()
+        if (ui.value.runtimePhase == RuntimePhase.INITIALIZING) {
+            imageGen.stop()
+        } else {
+            imageGen.cancelGeneration()
+        }
     }
 
     fun startRuntimeDownload() {

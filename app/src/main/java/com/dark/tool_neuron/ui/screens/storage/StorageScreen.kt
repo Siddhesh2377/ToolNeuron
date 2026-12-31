@@ -52,7 +52,7 @@ fun StorageScreen(
     innerPadding: PaddingValues,
     viewModel: StorageViewModel,
     onNavigateToModelManager: () -> Unit,
-    onNavigateToStore: () -> Unit,
+    onNavigateToStore: (String?) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val dimens = LocalDimens.current
@@ -98,11 +98,13 @@ fun StorageScreen(
                 StorageCategoryId.CACHE,
             )
             items(deletable, key = { "cat-${it.name}" }) { id ->
+                val isEmpty = (state.snapshot?.categories?.get(id)?.sizeBytes ?: 0L) <= 0L
                 CategoryCard(
                     id = id,
                     snapshot = state.snapshot?.categories?.get(id),
                     onManage = managerRouteFor(
                         id = id,
+                        isEmpty = isEmpty,
                         onModelManager = onNavigateToModelManager,
                         onStore = onNavigateToStore,
                     ),
@@ -390,7 +392,7 @@ private fun CategoryCard(
                 )
             }
 
-            if (!isEmpty || onManage != null) {
+            if (!isEmpty || onManage != null || id == StorageCategoryId.CACHE) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -410,11 +412,11 @@ private fun CategoryCard(
                             ),
                         )
                     }
-                    if (!isEmpty) {
+                    if (!isEmpty || id == StorageCategoryId.CACHE) {
                         ActionTextButton(
                             onClickListener = onClear,
                             icon = TnIcons.Trash,
-                            text = "Clear",
+                            text = if (id == StorageCategoryId.CACHE) "Clean" else "Clear",
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.10f),
                                 contentColor = MaterialTheme.colorScheme.error,
@@ -507,7 +509,13 @@ private fun ConfirmClearDialog(
                 modifier = Modifier.size(28.dp),
             )
         },
-        title = { Text("Free ${formatBytes(sizeBytes)}?") },
+        title = {
+            Text(
+                if (id == StorageCategoryId.CACHE && sizeBytes <= 0L)
+                    "Clear ${meta.title.lowercase()}?"
+                else "Free ${formatBytes(sizeBytes)}?"
+            )
+        },
         text = {
             Text(
                 text = dialogBodyFor(id),
@@ -589,12 +597,16 @@ private fun categoryPalette(): Map<StorageCategoryId, Color> {
 
 private fun managerRouteFor(
     id: StorageCategoryId,
+    isEmpty: Boolean,
     onModelManager: () -> Unit,
-    onStore: () -> Unit,
+    onStore: (String?) -> Unit,
 ): (() -> Unit)? = when (id) {
-    StorageCategoryId.CHAT_MODELS,
-    StorageCategoryId.VLM,
-    StorageCategoryId.VOICE -> onModelManager
+    StorageCategoryId.CHAT_MODELS ->
+        if (isEmpty) ({ onStore("gguf") }) else onModelManager
+    StorageCategoryId.VLM ->
+        if (isEmpty) ({ onStore("vlm") }) else onModelManager
+    StorageCategoryId.VOICE ->
+        if (isEmpty) ({ onStore("voice") }) else onModelManager
     StorageCategoryId.DOCUMENTS,
     StorageCategoryId.CHATS,
     StorageCategoryId.CACHE,
@@ -609,7 +621,7 @@ private fun subtitleFor(id: StorageCategoryId, count: Int, isEmpty: Boolean): St
             StorageCategoryId.VOICE -> "No voice models yet"
             StorageCategoryId.DOCUMENTS -> "No documents attached"
             StorageCategoryId.CHATS -> "No chats yet"
-            StorageCategoryId.CACHE -> "Clean"
+            StorageCategoryId.CACHE -> "No temporary files"
             StorageCategoryId.SYSTEM -> ""
         }
     }

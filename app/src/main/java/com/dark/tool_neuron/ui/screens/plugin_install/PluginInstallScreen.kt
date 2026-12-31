@@ -24,6 +24,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -34,7 +37,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +78,7 @@ fun PluginInstallScreen(
 
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
+    var pendingUninstall by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) { vm.refreshCatalog() }
 
@@ -130,10 +137,43 @@ fun PluginInstallScreen(
                     runningIds = openPlugins.toSet(),
                     onOpen = vm::openPlugin,
                     onStop = vm::stopPlugin,
-                    onUninstall = vm::uninstall,
+                    onUninstall = { pendingUninstall = it },
                 )
             }
         }
+    }
+
+    pendingUninstall?.let { pluginId ->
+        val pluginName = installed.firstOrNull { it.manifest.id == pluginId }?.manifest?.name ?: "plugin"
+        AlertDialog(
+            onDismissRequest = { pendingUninstall = null },
+            title = { Text("Uninstall $pluginName?") },
+            text = {
+                Text(
+                    "The plugin and its encrypted data will be removed permanently. This cannot be undone.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.uninstall(pluginId)
+                        pendingUninstall = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) { Text("Uninstall") }
+            },
+            dismissButton = {
+                ActionTextButton(
+                    onClickListener = { pendingUninstall = null },
+                    icon = TnIcons.X,
+                    text = "Cancel",
+                )
+            },
+        )
     }
 }
 

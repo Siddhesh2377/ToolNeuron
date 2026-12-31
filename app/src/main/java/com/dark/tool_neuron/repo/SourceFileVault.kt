@@ -20,7 +20,26 @@ class SourceFileVault @Inject constructor(
     }
 
     init {
-        runCatching { File(context.filesDir, LEGACY_DIR).deleteRecursively() }
+        runCatching { migrateLegacyPlaintext() }
+    }
+
+    private fun migrateLegacyPlaintext() {
+        val legacyDir = File(context.filesDir, LEGACY_DIR)
+        if (!legacyDir.isDirectory) return
+        val files = legacyDir.listFiles { f -> f.isFile && f.name.endsWith(".bin") } ?: return
+        var allOk = true
+        for (legacy in files) {
+            val sourceId = legacy.name.removeSuffix(".bin")
+            if (sourceId.isBlank()) continue
+            if (exists(sourceId)) continue
+            val bytes = runCatching { legacy.readBytes() }.getOrNull()
+            if (bytes == null || !write(sourceId, bytes)) {
+                allOk = false
+            }
+        }
+        if (allOk) {
+            legacyDir.deleteRecursively()
+        }
     }
 
     fun exists(sourceId: String): Boolean = file(sourceId).exists()

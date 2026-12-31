@@ -102,9 +102,12 @@ bool DownloadEngine::complete(int id) {
 
     TaskCtx& ctx = it->second;
     if (ctx.fd >= 0) {
-        fsync(ctx.fd);
         close(ctx.fd);
         ctx.fd = -1;
+    }
+    if (ctx.cancel_requested || ctx.pause_requested) {
+        contexts_.erase(it);
+        return false;
     }
 
     // Atomic rename: temp → final destination

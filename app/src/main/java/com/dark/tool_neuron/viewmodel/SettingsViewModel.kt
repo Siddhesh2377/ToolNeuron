@@ -2,6 +2,7 @@ package com.dark.tool_neuron.viewmodel
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dark.gguf_lib.ImageQuality
@@ -526,13 +527,31 @@ class SettingsViewModel @Inject constructor(
             minLength = 6,
             onSubmit = { pin ->
                 viewModelScope.launch {
-                    val ok = withContext(Dispatchers.Default) { security.setPanicPin(pin) }
-                    _dialog.value = null
-                    if (ok) {
-                        _panicPinSet.value = true
-                        _snackbar.value = if (isChange) "Panic PIN updated" else "Panic PIN set"
-                    } else {
-                        _snackbar.value = "Couldn't set panic PIN"
+                    val result = withContext(Dispatchers.Default) { security.setPanicPin(pin) }
+                    when (result) {
+                        SecurityManager.PanicPinResult.OK -> {
+                            _dialog.value = null
+                            _panicPinSet.value = true
+                            _snackbar.value = if (isChange) "Panic PIN updated" else "Panic PIN set"
+                        }
+                        SecurityManager.PanicPinResult.SAME_AS_REAL -> {
+                            val current = _dialog.value as? SettingsDialog.PinEntry
+                            if (current != null) {
+                                _dialog.value = current.copy(
+                                    errorMessage = "Choose a panic PIN that's different from your app lock PIN."
+                                )
+                            }
+                        }
+                        SecurityManager.PanicPinResult.INVALID -> {
+                            val current = _dialog.value as? SettingsDialog.PinEntry
+                            if (current != null) {
+                                _dialog.value = current.copy(errorMessage = "Use at least 6 digits.")
+                            }
+                        }
+                        SecurityManager.PanicPinResult.NO_LOCK -> {
+                            _dialog.value = null
+                            _snackbar.value = "Enable app lock before setting a panic PIN"
+                        }
                     }
                 }
             },
@@ -563,6 +582,7 @@ class SettingsViewModel @Inject constructor(
             title = if (isChange) "Change PIN" else "Set app lock",
             message = "Enter a PIN of at least 6 digits.",
             minLength = 6,
+            confirmEntry = isChange,
             onSubmit = { pin ->
                 viewModelScope.launch {
                     withContext(Dispatchers.Default) { security.setPassword(pin) }
@@ -657,10 +677,17 @@ class SettingsViewModel @Inject constructor(
                 value = "MIT",
             ),
             SettingsItem.Action(
+                id = "privacy_policy",
+                title = "Privacy policy",
+                subtitle = "What the app accesses, stores, and sends.",
+                icon = TnIcons.Shield,
+                onClick = { openUrl(PRIVACY_POLICY_URL) },
+            ),
+            SettingsItem.Action(
                 id = "terms",
                 title = "Terms of use",
-                subtitle = "How this app handles your data.",
-                icon = TnIcons.Shield,
+                subtitle = "Terms and privacy summary.",
+                icon = TnIcons.FileText,
                 onClick = { _navEvents.tryEmit(NavScreens.TermsConditions.route) },
             ),
             SettingsItem.Action(
@@ -678,7 +705,16 @@ class SettingsViewModel @Inject constructor(
         info.versionName ?: "1.0"
     }.getOrDefault("1.0")
 
+    private fun openUrl(url: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+            .onFailure { _snackbar.value = "No browser available" }
+    }
+
     companion object {
+        private const val PRIVACY_POLICY_URL = "https://tool-neuron.vercel.app/privacy.html"
+
         const val SECTION_CHAT_RAG = "chat_rag"
         const val SECTION_VOICE = "voice"
         const val SECTION_VISION = "vision"

@@ -1,5 +1,6 @@
 package com.dark.tool_neuron.ui.screens.password_screen
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -55,6 +56,7 @@ fun PasswordScreen(
     onClear: () -> Unit,
     onSubmit: () -> Unit,
 ) {
+    BackHandler(enabled = true) { }
     SecureScreen {
         val now by produceState(System.currentTimeMillis(), lockedUntilMs, wiped) {
             while (!wiped && lockedUntilMs > System.currentTimeMillis()) {

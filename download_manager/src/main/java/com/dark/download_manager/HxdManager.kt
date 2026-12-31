@@ -92,12 +92,27 @@ object HxdManager {
     }
 
     fun cancel(id: Int) {
-        val task = synchronized(lock) { taskRegistry[id] }
+        val current = _tasks.value[id] ?: return
+        if (current.status == HxdStatus.COMPLETED ||
+            current.status == HxdStatus.FAILED ||
+            current.status == HxdStatus.CANCELLED
+        ) {
+            synchronized(lock) {
+                taskRegistry.remove(id)
+                pendingQueue.removeAll { it.id == id }
+            }
+            return
+        }
+        val task = synchronized(lock) {
+            pendingQueue.removeAll { it.id == id }
+            taskRegistry.remove(id)
+        }
         HxdNative.nativeCancel(id)
         task?.let { File(it.destPath + ".hxd_tmp").delete() }
         updateStatus(id, HxdStatus.CANCELLED)
-        synchronized(lock) { taskRegistry.remove(id) }
     }
+
+    internal fun statusOf(id: Int): HxdStatus? = _tasks.value[id]?.status
 
     fun cancelAll() {
         val ids = synchronized(lock) { taskRegistry.keys.toList() }
@@ -107,8 +122,11 @@ object HxdManager {
     fun observe(id: Int): Flow<HxdState?> = _tasks.asStateFlow().map { it[id] }
 
     internal fun updateProgress(id: Int) {
+        val currentBefore = _tasks.value[id] ?: return
+        if (currentBefore.status == HxdStatus.CANCELLED) return
         val prog    = HxdNative.nativeGetProgress(id)
         val current = _tasks.value[id] ?: return
+        if (current.status == HxdStatus.CANCELLED) return
         val status  = HxdStatus.entries.getOrNull(prog[3].toInt()) ?: current.status
 
         if (status == HxdStatus.DOWNLOADING) {
@@ -130,6 +148,7 @@ object HxdManager {
 
     internal fun updateStatus(id: Int, status: HxdStatus, error: String? = null) {
         val current = _tasks.value[id] ?: return
+        if (current.status == HxdStatus.CANCELLED && status != HxdStatus.CANCELLED) return
         _tasks.value = _tasks.value + (id to current.copy(status = status, error = error))
     }
 

@@ -256,6 +256,10 @@ class HomeViewModel @Inject constructor(
     private val _documentError = MutableStateFlow<String?>(null)
     val documentError: StateFlow<String?> = _documentError.asStateFlow()
 
+    private val _chatError = MutableStateFlow<String?>(null)
+    val chatError: StateFlow<String?> = _chatError.asStateFlow()
+    fun clearChatError() { _chatError.value = null }
+
     private val _isIngestingDocument = MutableStateFlow(false)
     val isIngestingDocument: StateFlow<Boolean> = _isIngestingDocument.asStateFlow()
 
@@ -351,6 +355,17 @@ class HomeViewModel @Inject constructor(
 
         viewModelScope.launch {
             webSearchCoordinator.events.collect { event -> handleWebSearchEvent(event) }
+        }
+
+        viewModelScope.launch {
+            chatRepo.chats.collect { chats ->
+                val current = _currentChatId.value
+                if (current != null && chats.none { it.id == current }) {
+                    _currentChatId.value = null
+                    _messages.value = emptyList()
+                    _chatDocuments.value = emptyList()
+                }
+            }
         }
     }
 
@@ -658,6 +673,7 @@ class HomeViewModel @Inject constructor(
         val images = _pendingImages.value
         if (_isGenerating.value) return
         if (trimmed.isEmpty() && images.isEmpty()) return
+        _chatError.value = null
         // Defense-in-depth: refuse send while any attached image is still
         // pre-warming. Firing generation while ViT is encoding pegs the
         // CPU on two threads at 96-100% each, starves the UI thread, and
@@ -697,7 +713,7 @@ class HomeViewModel @Inject constructor(
         val isFirstTurn = chatRepo.getMessages(chatId).count { it.role == ROLE_USER } == 1
 
         if (InferenceClient.isModelLoaded.value) {
-            runGeneration(chatId, isFirstTurn, trimmed)
+            runGeneration(chatId, isFirstTurn, trimmed, userMessage.id)
         } else {
             viewModelScope.launch {
                 try {
@@ -707,7 +723,7 @@ class HomeViewModel @Inject constructor(
                     return@launch
                 }
                 if (modelSession.loadState.value is ModelLoadState.Active) {
-                    runGeneration(chatId, isFirstTurn, trimmed)
+                    runGeneration(chatId, isFirstTurn, trimmed, userMessage.id)
                 }
             }
         }
@@ -991,7 +1007,12 @@ class HomeViewModel @Inject constructor(
         private const val GEN_PHASE_TARGET_MS = 12_000L
     }
 
-    private fun runGeneration(chatId: String, isFirstTurn: Boolean, userText: String) {
+    private fun runGeneration(
+        chatId: String,
+        isFirstTurn: Boolean,
+        userText: String,
+        userMessageId: String? = null,
+    ) {
         _messages.value = chatRepo.getMessages(chatId)
         _streamingFragment.value = StreamingFragment(chatId, "", "")
         _isGenerating.value = true
@@ -1037,6 +1058,7 @@ class HomeViewModel @Inject constructor(
                     error = if (wasStopped) null else (outcome?.error ?: fallbackError),
                     isFirstTurn = isFirstTurn,
                     userText = userText,
+                    userMessageId = userMessageId,
                     textMetrics = outcome?.textMetrics,
                     memoryMetrics = outcome?.memoryMetrics,
                     citations = outcome?.citations.orEmpty(),
@@ -1061,11 +1083,20 @@ class HomeViewModel @Inject constructor(
         error: String?,
         isFirstTurn: Boolean,
         userText: String,
+        userMessageId: String? = null,
         textMetrics: TextMetrics?,
         memoryMetrics: MemoryMetrics?,
         citations: List<Citation> = emptyList(),
         wasStopped: Boolean = false,
     ) {
+        if (error != null && content.isBlank() && isContextWindowError(error)) {
+            if (userMessageId != null) chatRepo.deleteMessage(userMessageId)
+            _chatError.value = error
+            _messages.value = chatRepo.getMessages(chatId)
+            _streamingFragment.value = null
+            _isGenerating.value = false
+            return
+        }
         if (wasStopped && content.isBlank() && thinking.isBlank()) {
             _streamingFragment.value = null
             _isGenerating.value = false
@@ -1095,6 +1126,16 @@ class HomeViewModel @Inject constructor(
         _messages.value = chatRepo.getMessages(chatId)
         _streamingFragment.value = null
         _isGenerating.value = false
+    }
+
+    private fun isContextWindowError(message: String): Boolean {
+        val lower = message.lowercase()
+        return lower.contains("exceeds context") ||
+            lower.contains("context window") ||
+            lower.contains("context length") ||
+            lower.contains("context size") ||
+            lower.contains("too many tokens") ||
+            lower.contains("prompt is too long")
     }
 
     private fun String.wordCount(): Int {

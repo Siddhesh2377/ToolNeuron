@@ -35,7 +35,7 @@
 
         <activity
             android:name=".activity.TempActivity"
-            android:exported="true"
+            android:exported="false"
             android:theme="@style/Theme.ToolNeuron">
         </activity>
 

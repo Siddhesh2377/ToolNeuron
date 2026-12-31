@@ -1,7 +1,5 @@
 package com.dark.tool_neuron.ui.screens.model_store
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,41 +66,19 @@ internal fun InstalledModelsTab(
     onDelete: (ModelInfo) -> Unit,
     onLoad: (ModelInfo) -> Unit,
     onUnload: () -> Unit,
+    onLaunchModelImport: () -> Unit,
     viewModel: ModelStoreViewModel
 ) {
     val dimens = LocalDimens.current
-    val context = LocalContext.current
     val defaultEmbeddingId by viewModel.defaultEmbeddingModelId.collectAsStateWithLifecycle()
+    val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
 
     var selectedModel by remember { mutableStateOf<ModelInfo?>(null) }
     var showDeleteDialog by remember { mutableStateOf<ModelInfo?>(null) }
-    var pendingImport by remember {
-        mutableStateOf<Triple<android.net.Uri, String, Long>?>(null)
-    }
-
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            context.contentResolver.takePersistableUriPermission(
-                uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-            val cursor = context.contentResolver.query(uri, null, null, null, null)
-            var name = "model.gguf"
-            var size = 0L
-            cursor?.use {
-                if (it.moveToFirst()) {
-                    val nameIdx = it.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                    val sizeIdx = it.getColumnIndex(android.provider.OpenableColumns.SIZE)
-                    if (nameIdx >= 0) name = it.getString(nameIdx)
-                    if (sizeIdx >= 0) size = it.getLong(sizeIdx)
-                }
-            }
-            pendingImport = Triple(uri, name, size)
-        }
-    }
 
     if (models.isEmpty()) {
         InstalledModelsEmptyState {
-            filePicker.launch(arrayOf("application/octet-stream", "*/*"))
+            onLaunchModelImport()
         }
     } else {
         LazyColumn(
@@ -113,7 +88,7 @@ internal fun InstalledModelsTab(
         ) {
             item(key = "import") {
                 ImportLocalCard {
-                    filePicker.launch(arrayOf("application/octet-stream", "*/*"))
+                    onLaunchModelImport()
                 }
             }
 
@@ -156,14 +131,11 @@ internal fun InstalledModelsTab(
         )
     }
 
-    pendingImport?.let { (uri, name, size) ->
+    pendingImport?.let { pending ->
         ModelImportTypePicker(
-            fileName = name,
-            onPick = { type ->
-                viewModel.importLocalModel(uri, name, size, type)
-                pendingImport = null
-            },
-            onDismiss = { pendingImport = null },
+            fileName = pending.name,
+            onPick = { type -> viewModel.importPendingModel(type) },
+            onDismiss = viewModel::clearPendingImport,
         )
     }
 }

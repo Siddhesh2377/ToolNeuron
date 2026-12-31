@@ -9,6 +9,7 @@ import com.dark.plugin_exc.PluginExecutor
 import com.dark.plugin_exc.catalog.CatalogEntry
 import com.dark.plugin_exc.catalog.PluginCatalogClient
 import com.dark.plugin_exc.ui.PluginContainerActivity
+import com.dark.tool_neuron.data.SessionHolder
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +28,7 @@ class PluginInstallViewModel @Inject constructor(
     application: Application,
     private val executor: PluginExecutor,
     private val catalogClient: PluginCatalogClient,
+    private val session: SessionHolder,
 ) : AndroidViewModel(application) {
 
     val installed: StateFlow<List<InstalledPlugin>> =
@@ -43,6 +45,7 @@ class PluginInstallViewModel @Inject constructor(
     val catalog: StateFlow<CatalogState> = _catalog
 
     private val _itemStates = MutableStateFlow<Map<String, ItemAction>>(emptyMap())
+    private val inFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     val storeRows: StateFlow<List<StoreRow>> = combine(
         _catalog,
@@ -88,32 +91,50 @@ class PluginInstallViewModel @Inject constructor(
     }
 
     fun installFromCatalog(entry: CatalogEntry) {
+        if (!inFlight.add(entry.id)) return
         viewModelScope.launch {
-            _itemStates.update { it + (entry.id to ItemAction.Downloading(0, entry.size)) }
-            val app = getApplication<Application>()
-            val tmp = File(app.cacheDir, "plugin_download_${entry.id}_${System.nanoTime()}.zip")
-            val outcome = runCatching {
-                withContext(Dispatchers.IO) {
-                    catalogClient.downloadAndVerify(entry, tmp) { bytes, total ->
-                        _itemStates.update {
-                            it + (entry.id to ItemAction.Downloading(bytes, total))
+            try {
+                _itemStates.update { it + (entry.id to ItemAction.Downloading(0, entry.size)) }
+                val app = getApplication<Application>()
+                val tmp = File(app.cacheDir, "plugin_download_${entry.id}_${System.nanoTime()}.zip")
+                val outcome = runCatching {
+                    withContext(Dispatchers.IO) {
+                        catalogClient.downloadAndVerify(entry, tmp) { bytes, total ->
+                            _itemStates.update {
+                                it + (entry.id to ItemAction.Downloading(bytes, total))
+                            }
                         }
+                        _itemStates.update { it + (entry.id to ItemAction.Installing) }
+                        tmp.inputStream().use { executor.install(it) }
                     }
-                    _itemStates.update { it + (entry.id to ItemAction.Installing) }
-                    tmp.inputStream().use { executor.install(it) }
                 }
+                tmp.delete()
+                outcome.fold(
+                    onSuccess = {
+                        _itemStates.update { it - entry.id }
+                    },
+                    onFailure = { err ->
+                        _itemStates.update {
+                            it + (entry.id to ItemAction.Failed(friendlyInstallError(err)))
+                        }
+                    },
+                )
+            } finally {
+                inFlight.remove(entry.id)
             }
-            tmp.delete()
-            outcome.fold(
-                onSuccess = {
-                    _itemStates.update { it - entry.id }
-                },
-                onFailure = { err ->
-                    _itemStates.update {
-                        it + (entry.id to ItemAction.Failed(err.message ?: "install failed"))
-                    }
-                },
-            )
+        }
+    }
+
+    private fun friendlyInstallError(err: Throwable): String {
+        val raw = err.message.orEmpty()
+        return when {
+            raw.contains("already exists", ignoreCase = true) ||
+                raw.contains("FileAlreadyExists", ignoreCase = true) -> "Plugin is already installed"
+            raw.contains("manifest", ignoreCase = true) -> "Plugin bundle is missing a valid manifest"
+            raw.contains("download", ignoreCase = true) ||
+                raw.contains("verify", ignoreCase = true) ||
+                raw.contains("checksum", ignoreCase = true) -> "Download failed verification. Try again."
+            else -> "Could not install plugin. Try again."
         }
     }
 
@@ -124,6 +145,7 @@ class PluginInstallViewModel @Inject constructor(
     fun openPlugin(pluginId: String) {
         val app = getApplication<Application>()
         executor.open(pluginId)
+        session.suppressUserLeaveHint()
         app.startActivity(
             PluginContainerActivity.launchIntent(app, pluginId)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

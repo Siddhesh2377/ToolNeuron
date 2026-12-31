@@ -5,6 +5,7 @@ import com.dark.hxs.HexStorage
 import com.dark.hxs.HxsRecord
 import com.dark.hxs_encryptor.HxsEncryptor
 import com.dark.tool_neuron.data.AppKeyStore
+import com.dark.tool_neuron.data.VaultCompatibility
 import com.dark.tool_neuron.model.DownloadHistoryEntry
 import com.dark.tool_neuron.model.DownloadHistoryStatus
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -34,22 +35,20 @@ class DownloadHistoryRepository @Inject constructor(
         val signerHash = keyStore.installSignerHash()
         val userKey = encryptor.deriveKey(ikm = dek, salt = signerHash, info = USER_KEY_INFO)
 
-        val opened = openOrRebuild(secureBase, dek, userKey)
+        val opened = VaultCompatibility.openOrRebuild(
+            storage = storage,
+            base = secureBase,
+            dek = dek,
+            userKey = userKey,
+            encryptor = encryptor,
+            tag = "DownloadHistory",
+        )
         if (!opened) throw SecurityException("Failed to open encrypted download_history vault")
 
         storage.ensureCollection(COLLECTION)
         storage.addIndex(COLLECTION, TAG_ID, HexStorage.WIRE_BYTES)
 
         refresh()
-    }
-
-    private fun openOrRebuild(base: String, dek: ByteArray, userKey: ByteArray): Boolean {
-        if (storage.exists(base)) {
-            if (storage.openEncrypted(base, dek, userKey, encryptor)) return true
-            File(base).deleteRecursively()
-            File(base).mkdirs()
-        }
-        return storage.createEncrypted(base, dek, userKey, encryptor)
     }
 
     fun insert(entry: DownloadHistoryEntry) {

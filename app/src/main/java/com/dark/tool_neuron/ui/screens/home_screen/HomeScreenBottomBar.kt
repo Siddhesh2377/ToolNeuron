@@ -33,12 +33,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -99,6 +101,7 @@ fun HomeScreenBottomBar(
 
     val isIngesting by viewModel.isIngestingDocument.collectAsStateWithLifecycle()
     val documentError by viewModel.documentError.collectAsStateWithLifecycle()
+    val chatError by viewModel.chatError.collectAsStateWithLifecycle()
     val ragReady by viewModel.ragReady.collectAsStateWithLifecycle()
     val activeEmbeddingName by viewModel.activeEmbeddingName.collectAsStateWithLifecycle()
 
@@ -136,6 +139,8 @@ fun HomeScreenBottomBar(
         viewModel.consumeTranscribedText()
     }
 
+    var showMicDisclosure by remember { mutableStateOf(false) }
+
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -148,8 +153,37 @@ fun HomeScreenBottomBar(
         } else if (viewModel.voiceMicGranted()) {
             viewModel.startRecording()
         } else {
-            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            showMicDisclosure = true
         }
+    }
+
+    if (showMicDisclosure) {
+        AlertDialog(
+            onDismissRequest = { showMicDisclosure = false },
+            title = { Text("Use your microphone?") },
+            text = {
+                Text(
+                    "ToolNeuron records your voice only while you tap the mic button. " +
+                        "Speech is transcribed on this device by the installed voice model. " +
+                        "Audio is not saved as a file or uploaded.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showMicDisclosure = false
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    },
+                ) {
+                    Text("Continue")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMicDisclosure = false }) {
+                    Text("Not now")
+                }
+            },
+        )
     }
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -197,6 +231,11 @@ fun HomeScreenBottomBar(
         VlmErrorBanner(
             error = voiceError,
             onDismiss = viewModel::clearVoiceError,
+        )
+
+        VlmErrorBanner(
+            error = chatError,
+            onDismiss = viewModel::clearChatError,
         )
 
         PendingImageRow(

@@ -170,8 +170,22 @@ private fun ConfirmDialog(dialog: SettingsDialog.Confirm, onDismiss: () -> Unit)
 
 @Composable
 private fun PinEntryDialog(dialog: SettingsDialog.PinEntry, onDismiss: () -> Unit) {
-    var pin by remember { mutableStateOf("") }
+    var pin by remember(dialog.title) { mutableStateOf("") }
+    var firstPin by remember(dialog.title) { mutableStateOf<String?>(null) }
+    var localError by remember(dialog.title) { mutableStateOf<String?>(null) }
     val dimens = LocalDimens.current
+    val maxDigits = dialog.minLength.coerceAtLeast(6)
+    val confirming = dialog.confirmEntry && firstPin != null
+    val message = when {
+        confirming -> "Re-enter your new PIN to confirm."
+        else -> dialog.message
+    }
+    val error = localError ?: dialog.errorMessage
+    val actionLabel = when {
+        !dialog.confirmEntry -> dialog.confirmLabel
+        confirming -> "Confirm"
+        else -> "Next"
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -183,15 +197,24 @@ private fun PinEntryDialog(dialog: SettingsDialog.PinEntry, onDismiss: () -> Uni
                 verticalArrangement = Arrangement.spacedBy(dimens.spacingSm),
             ) {
                 Text(
-                    text = dialog.message,
+                    text = message,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                val maxDigits = dialog.minLength.coerceAtLeast(6)
+                if (error != null) {
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 PinDotRow(length = pin.length, dots = maxDigits)
                 PinNumberPad(
                     onDigit = { c ->
-                        if (pin.length < maxDigits) pin += c
+                        if (pin.length < maxDigits) {
+                            pin += c
+                            localError = null
+                        }
                     },
                     onDelete = {
                         if (pin.isNotEmpty()) pin = pin.dropLast(1)
@@ -202,8 +225,23 @@ private fun PinEntryDialog(dialog: SettingsDialog.PinEntry, onDismiss: () -> Uni
         confirmButton = {
             Button(
                 enabled = pin.length >= dialog.minLength,
-                onClick = { dialog.onSubmit(pin) },
-            ) { Text(dialog.confirmLabel) }
+                onClick = {
+                    when {
+                        !dialog.confirmEntry -> dialog.onSubmit(pin)
+                        firstPin == null -> {
+                            firstPin = pin
+                            pin = ""
+                            localError = null
+                        }
+                        pin == firstPin -> dialog.onSubmit(pin)
+                        else -> {
+                            firstPin = null
+                            pin = ""
+                            localError = "PINs don't match. Try again."
+                        }
+                    }
+                },
+            ) { Text(actionLabel) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }

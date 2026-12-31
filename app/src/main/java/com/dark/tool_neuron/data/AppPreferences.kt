@@ -28,7 +28,15 @@ class AppPreferences @Inject constructor(
         val signerHash = keyStore.installSignerHash()
         val userKey = encryptor.deriveKey(ikm = dek, salt = signerHash, info = USER_KEY_INFO)
 
-        val opened = openOrRebuild(dek, userKey)
+        val opened = VaultCompatibility.openOrRebuild(
+            storage = storage,
+            base = basePath,
+            dek = dek,
+            userKey = userKey,
+            encryptor = encryptor,
+            legacyInfo = LEGACY_USER_KEY_INFO,
+            tag = "AppPrefs",
+        )
         if (!opened) throw SecurityException("Failed to open encrypted app_prefs vault")
 
         // userKey is NOT wiped: hxs.cpp holds a GlobalRef to this ByteArray for every encrypt/decrypt callback. Zeroing it would make every AEAD op use a zero key.
@@ -208,11 +216,15 @@ class AppPreferences @Inject constructor(
         val sealed = getBytes(KEY_AUTH_STATE) ?: return AuthState.DEFAULT
         val plaintext = try {
             encryptor.decrypt(sealed, deriveAuthKey(), AUTH_AAD)
-        } catch (_: SecurityException) {
-            return AuthState.DEFAULT
+        } catch (_: Throwable) {
+            try {
+                encryptor.decrypt(sealed, deriveLegacyAuthKey(), AUTH_AAD)
+            } catch (_: Throwable) {
+                return AuthState.DEFAULT
+            }
         }
         try {
-            return AuthState.decode(plaintext)
+            return runCatching { AuthState.decode(plaintext) }.getOrElse { AuthState.DEFAULT }
         } finally {
             encryptor.secureWipe(plaintext)
         }
@@ -238,13 +250,9 @@ class AppPreferences @Inject constructor(
         return encryptor.deriveKey(ikm = dek, salt = signerHash, info = AUTH_KEY_INFO)
     }
 
-    private fun openOrRebuild(dek: ByteArray, userKey: ByteArray): Boolean {
-        if (storage.exists(basePath)) {
-            if (storage.openEncrypted(basePath, dek, userKey, encryptor)) return true
-            File(basePath).deleteRecursively()
-            File(basePath).mkdirs()
-        }
-        return storage.createEncrypted(basePath, dek, userKey, encryptor)
+    private fun deriveLegacyAuthKey(): ByteArray {
+        val dek = keyStore.unwrapOrCreateDek()
+        return encryptor.deriveKey(ikm = dek, salt = dek, info = LEGACY_AUTH_KEY_INFO)
     }
 
     companion object {
@@ -297,6 +305,8 @@ class AppPreferences @Inject constructor(
 
         private const val USER_KEY_INFO = "tn.app_prefs.user_key.v2"
         private const val AUTH_KEY_INFO = "tn.app_prefs.auth_key.v2"
+        private const val LEGACY_USER_KEY_INFO = "tn.app_prefs.user_key.v1"
+        private const val LEGACY_AUTH_KEY_INFO = "tn.app_prefs.auth_key.v1"
         private val AUTH_AAD = "tn.auth_state.v1".toByteArray(Charsets.UTF_8)
     }
 }

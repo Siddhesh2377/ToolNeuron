@@ -93,11 +93,21 @@ class HxdService : Service() {
 
     private suspend fun executeDownload(task: HxdTask) = withContext(Dispatchers.IO) {
         val id = task.id
+        if (HxdManager.statusOf(id) == HxdStatus.CANCELLED) {
+            HxdNative.nativeCleanup(id)
+            File(task.destPath + ".hxd_tmp").delete()
+            return@withContext
+        }
         HxdManager.updateStatus(id, HxdStatus.CONNECTING)
 
         val resumeOffset = HxdNative.nativePrepare(id, task.destPath)
         if (resumeOffset < 0) {
             HxdManager.updateStatus(id, HxdStatus.FAILED, "Cannot create destination file")
+            return@withContext
+        }
+        if (HxdManager.statusOf(id) == HxdStatus.CANCELLED) {
+            HxdNative.nativeCleanup(id)
+            File(task.destPath + ".hxd_tmp").delete()
             return@withContext
         }
 
@@ -162,15 +172,30 @@ class HxdService : Service() {
                 }
             }
 
+            if (HxdManager.statusOf(id) == HxdStatus.CANCELLED) {
+                HxdNative.nativeCleanup(id)
+                File(task.destPath + ".hxd_tmp").delete()
+                HxdManager.updateStatus(id, HxdStatus.CANCELLED)
+                return@withContext
+            }
             if (HxdNative.nativeComplete(id)) {
                 HxdManager.updateStatus(id, HxdStatus.COMPLETED)
+            } else if (HxdManager.statusOf(id) == HxdStatus.CANCELLED) {
+                File(task.destPath + ".hxd_tmp").delete()
+                HxdManager.updateStatus(id, HxdStatus.CANCELLED)
             } else {
                 HxdManager.updateStatus(id, HxdStatus.FAILED, "Failed to finalize file")
             }
 
         } catch (e: Exception) {
-            HxdNative.nativeFail(id)
-            HxdManager.updateStatus(id, HxdStatus.FAILED, e.message ?: "Network error")
+            if (HxdManager.statusOf(id) == HxdStatus.CANCELLED) {
+                HxdNative.nativeCleanup(id)
+                File(task.destPath + ".hxd_tmp").delete()
+                HxdManager.updateStatus(id, HxdStatus.CANCELLED)
+            } else {
+                HxdNative.nativeFail(id)
+                HxdManager.updateStatus(id, HxdStatus.FAILED, e.message ?: "Network error")
+            }
         } finally {
             conn?.disconnect()
         }

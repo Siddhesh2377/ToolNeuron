@@ -84,6 +84,8 @@ fun ServerScreen(
     BackHandler(enabled = busy) {}
 
     val scroll = rememberScrollState()
+    var portDraft by remember(port, busy) { mutableStateOf(port.toString()) }
+    val portValid = portDraft.toIntOrNull()?.let { it in 1024..65535 } == true
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -106,9 +108,10 @@ fun ServerScreen(
         )
 
         ConfigCard(
-            port = port,
+            portDraft = portDraft,
             bindMode = bindMode,
             disabled = busy,
+            onPortDraftChange = { portDraft = it },
             onPortChange = vm::setPort,
             onBindChange = vm::setBindMode,
         )
@@ -124,7 +127,10 @@ fun ServerScreen(
 
         StartStopBar(
             state = state,
-            startEnabled = !busy && (vm.anyEngineInstalled.collectAsStateWithLifecycle().value || !selectedModelId.isNullOrBlank()),
+            startEnabled = !busy &&
+                portValid &&
+                (vm.anyEngineInstalled.collectAsStateWithLifecycle().value || !selectedModelId.isNullOrBlank()),
+            invalidPort = !portValid,
             onStart = vm::start,
             onStop = vm::stop,
         )
@@ -379,16 +385,16 @@ private fun ModelRow(
 
 @Composable
 private fun ConfigCard(
-    port: Int,
+    portDraft: String,
     bindMode: BindMode,
     disabled: Boolean,
+    onPortDraftChange: (String) -> Unit,
     onPortChange: (Int) -> Unit,
     onBindChange: (BindMode) -> Unit,
 ) {
     val dimens = LocalDimens.current
     val tnShapes = LocalTnShapes.current
-    var draft by remember(port, disabled) { mutableStateOf(port.toString()) }
-    val draftInt = draft.toIntOrNull()
+    val draftInt = portDraft.toIntOrNull()
     val draftValid = draftInt != null && draftInt in 1024..65535
 
     StandardCard(
@@ -403,10 +409,10 @@ private fun ConfigCard(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 TnTextField(
-                    value = draft,
+                    value = portDraft,
                     onValueChange = { input ->
                         val cleaned = input.filter { it.isDigit() }.take(5)
-                        draft = cleaned
+                        onPortDraftChange(cleaned)
                         cleaned.toIntOrNull()
                             ?.takeIf { it in 1024..65535 }
                             ?.let(onPortChange)
@@ -562,6 +568,7 @@ private fun TokenCard(
 private fun StartStopBar(
     state: ServerState,
     startEnabled: Boolean,
+    invalidPort: Boolean,
     onStart: () -> Unit,
     onStop: () -> Unit,
 ) {
@@ -607,7 +614,15 @@ private fun StartStopBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = dimens.spacingXs),
-            ) { Text(if (startEnabled) "Start server" else "Pick a model first") }
+            ) {
+                Text(
+                    when {
+                        invalidPort -> "Enter a valid port"
+                        startEnabled -> "Start server"
+                        else -> "Pick a model first"
+                    }
+                )
+            }
         }
     }
 }

@@ -64,7 +64,8 @@ Prebuilt AARs in `libs/`: `gguf_lib-release.aar` (chat/VLM/embedding; built from
 - `AppKeyStore` reads/writes `filesDir/app_bootstrap/k.bin`: `[magic "TNDK"(4)][version(1)][iv_len(2)][iv][ct_len(2)][ct]`, byte-XOR masked with a hardcoded 32-byte key. The XOR is obfuscation; protection is the Keystore-wrapped `ct`.
 - Alias `toolneuron_vault_dek_v1`: AES-256-GCM, StrongBox with TEE fallback (the fallback catches any `ProviderException` from the StrongBox attempt, since some vendor keystores don't throw `StrongBoxUnavailableException`). NOT `setUserAuthenticationRequired(true)` (chicken-and-egg with setup).
 - First launch generates a 32-byte DEK; every launch reads, unmasks, unwraps. `backing()` classifies STRONGBOX / TEE / SOFTWARE_FALLBACK / UNKNOWN.
-- `migrateLegacyIfNeeded()` runs in `AppKeyStore.init`. It fires when `app_bootstrap/` has stale files OR `app_prefs/` has files but `k.bin` is missing (post-`hardWipe` state); it wipes bootstrap + prefs + alias and re-bootstraps. Don't tighten it to bootstrap-only.
+- `migrateLegacyIfNeeded()` runs in `AppKeyStore.init`. It fires when `app_bootstrap/` has stale files OR `app_prefs/` has files but `k.bin` is missing (post-`hardWipe` state); it deletes stale bootstrap files, renames `app_prefs` to `app_prefs.unreadable.<ts>`, and resets the alias before re-bootstrapping. Don't tighten it to bootstrap-only.
+- If `k.bin` exists but cannot be parsed or unwrapped, `unwrapOrCreateDek()` renames it to `k.bin.unreadable.<ts>`, keeps user files, and creates a fresh DEK instead of crashing on launch. Unreadable vault directories are quarantined by `VaultCompatibility`. `writeBlob` fsyncs the temp file before rename so an abrupt process kill cannot leave a zero-byte blob.
 - `wipe()` is scorched-earth: null the cached DEK reference (**never zero it in place** — HXS holds the same array via `NewGlobalRef`), delete everything under `filesDir` and `cacheDir`, delete the alias.
 
 ### Signer-bound user-keys (v2)
@@ -145,7 +146,7 @@ Detection strings in `integrity.cpp` use `HXS_OBF(var, "literal")`. Verify: `str
 
 ### Release hardening
 
-`app/build.gradle.kts`: minify + shrinkResources on, `isDebuggable=false`, `isJniDebuggable=false`. ProGuard strips `Log.d/v/i`, `-repackageclasses ''`, `-allowaccessmodification`. Manifest: `allowBackup=false`; `TempActivity` + `ColorShowcaseActivity` un-exported; `InferenceService` in `:inference`.
+`app/build.gradle.kts`: minify + shrinkResources on, `isDebuggable=false`, `isJniDebuggable=false`. ProGuard strips `Log.d/v/i`, `-repackageclasses ''`, `-allowaccessmodification`. Manifest: `allowBackup=false`, backup and data-extraction rules exclude every domain; `TempActivity` + `ColorShowcaseActivity` un-exported; `InferenceService` in `:inference`.
 
 Required keeps: `com.dark.gguf_lib.**`, `com.dark.ai_sherpa.**`, `com.dark.ai_sd.**` (+ `dontwarn`); `com.dark.networking.**` and `networking/consumer-rules.pro` keeps for `WebNative`, `WebResponse`, `WebBytesResponse`, `WebSearchResult` (JNI symbols are FQCN-bound; missing keeps = `UnsatisfiedLinkError` on release; verify `WebNative -> com.dark.networking.WebNative` in `mapping.txt`); `:native-server` consumer-rules keep `NativeServer`, `NativeServer$*`, `InferenceBridge`, `BindMode`.
 

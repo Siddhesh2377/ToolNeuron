@@ -15,9 +15,20 @@ class SessionHolder @Inject constructor(
 ) {
 
     @Volatile private var token: ByteArray? = null
+    @Volatile private var suppressUserLeaveUntilMs: Long = 0L
+
+    fun suppressUserLeaveHint(durationMs: Long = 1500L) {
+        suppressUserLeaveUntilMs = System.currentTimeMillis() + durationMs
+    }
+
+    fun isUserLeaveHintSuppressed(): Boolean =
+        System.currentTimeMillis() < suppressUserLeaveUntilMs
 
     private val _active = MutableStateFlow(false)
     val active: StateFlow<Boolean> = _active.asStateFlow()
+
+    private val _clearSignals = MutableStateFlow(0L)
+    val clearSignals: StateFlow<Long> = _clearSignals.asStateFlow()
 
     fun set(newToken: ByteArray) {
         token?.let { encryptor.secureWipe(it) }
@@ -34,6 +45,7 @@ class SessionHolder @Inject constructor(
         token?.let { encryptor.secureWipe(it) }
         token = null
         _active.value = false
+        _clearSignals.value = _clearSignals.value + 1
         AuthNative.invalidate()
     }
 

@@ -43,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +71,7 @@ import com.dark.tool_neuron.ui.theme.Motion
 import com.dark.tool_neuron.ui.theme.maple
 import com.dark.tool_neuron.viewmodel.ModelStoreViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun SettingsTab(
@@ -121,6 +123,8 @@ internal fun SettingsTab(
 
     if (showAddDialog) {
         AddRepositoryDialog(
+            existingRepositories = repositories,
+            validateRepository = viewModel::validateNewRepository,
             onDismiss = { showAddDialog = false },
             onAdd = { viewModel.addRepository(it); showAddDialog = false }
         )
@@ -457,17 +461,24 @@ internal fun RepositoryCard(
     }
 }
 
+private val REPO_PATH_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+
 @Composable
 internal fun AddRepositoryDialog(
+    existingRepositories: List<HFRepository>,
+    validateRepository: suspend (HFRepository) -> ValidationResult,
     onDismiss: () -> Unit,
     onAdd: (HFRepository) -> Unit
 ) {
     val dimens = LocalDimens.current
+    val scope = rememberCoroutineScope()
     var repoName by remember { mutableStateOf("") }
     var repoPath by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!checking) onDismiss() },
         title = { Text("Add Repository") },
         text = {
             Column(
@@ -476,21 +487,80 @@ internal fun AddRepositoryDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(dimens.spacingMd),
             ) {
-                OutlinedTextField(value = repoName, onValueChange = { repoName = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = repoPath, onValueChange = { repoPath = it }, label = { Text("Repository Path") }, placeholder = { Text("username/repo-name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = repoName,
+                    onValueChange = { repoName = it; error = null },
+                    label = { Text("Name") },
+                    singleLine = true,
+                    enabled = !checking,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = repoPath,
+                    onValueChange = { repoPath = it; error = null },
+                    label = { Text("Repository Path") },
+                    placeholder = { Text("username/repo-name") },
+                    singleLine = true,
+                    enabled = !checking,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (error != null) {
+                    Text(
+                        text = error!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
+                enabled = !checking,
                 onClick = {
-                    if (repoName.isNotBlank() && repoPath.isNotBlank()) {
-                        onAdd(HFRepository(id = repoPath.replace("/", "-"), name = repoName, repoPath = repoPath))
+                    val name = repoName.trim()
+                    val path = repoPath.trim()
+                    if (name.isBlank()) {
+                        error = "Enter a repository name"
+                        return@Button
                     }
-                },
-                enabled = repoName.isNotBlank() && repoPath.isNotBlank()
-            ) { Text("Add") }
+                    if (!REPO_PATH_PATTERN.matches(path)) {
+                        error = "Use a HuggingFace path like username/repo-name"
+                        return@Button
+                    }
+                    val repo = HFRepository(
+                        id = path.replace("/", "-"),
+                        name = name,
+                        repoPath = path,
+                    )
+                    if (existingRepositories.any {
+                            it.repoPath.equals(repo.repoPath, ignoreCase = true) ||
+                                it.id.equals(repo.id, ignoreCase = true)
+                        }
+                    ) {
+                        error = "Repository already added"
+                        return@Button
+                    }
+                    checking = true
+                    error = null
+                    scope.launch {
+                        when (val result = validateRepository(repo)) {
+                            is ValidationResult.Valid -> {
+                                checking = false
+                                onAdd(repo)
+                            }
+                            is ValidationResult.Invalid -> {
+                                checking = false
+                                error = result.reason
+                            }
+                            ValidationResult.Checking -> checking = false
+                        }
+                    }
+                }
+            ) { Text(if (checking) "Checking…" else "Add") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !checking) { Text("Cancel") }
+        }
     )
 }
 

@@ -6,6 +6,7 @@ import com.dark.hxs.HexStorage
 import com.dark.hxs.HxsRecord
 import com.dark.hxs_encryptor.HxsEncryptor
 import com.dark.tool_neuron.data.AppKeyStore
+import com.dark.tool_neuron.data.VaultCompatibility
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.security.MessageDigest
@@ -28,7 +29,14 @@ class VlmVisionCacheRepository @Inject constructor(
         val signerHash = keyStore.installSignerHash()
         val userKey = encryptor.deriveKey(ikm = dek, salt = signerHash, info = USER_KEY_INFO)
 
-        val opened = openOrRebuild(base, dek, userKey)
+        val opened = VaultCompatibility.openOrRebuild(
+            storage = storage,
+            base = base,
+            dek = dek,
+            userKey = userKey,
+            encryptor = encryptor,
+            tag = "VlmVisionCache",
+        )
         if (!opened) throw SecurityException("Failed to open encrypted vlm_vision_cache vault")
 
         storage.ensureCollection(COLLECTION)
@@ -90,15 +98,6 @@ class VlmVisionCacheRepository @Inject constructor(
 
     private fun findRecord(key: String): HxsRecord? =
         storage.queryString(COLLECTION, TAG_KEY, key).firstOrNull()
-
-    private fun openOrRebuild(base: String, dek: ByteArray, userKey: ByteArray): Boolean {
-        if (storage.exists(base)) {
-            if (storage.openEncrypted(base, dek, userKey, encryptor)) return true
-            File(base).deleteRecursively()
-            File(base).mkdirs()
-        }
-        return storage.createEncrypted(base, dek, userKey, encryptor)
-    }
 
     data class Stats(val entryCount: Int, val totalBytes: Long)
 

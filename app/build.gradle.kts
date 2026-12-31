@@ -29,7 +29,9 @@ android {
 
     defaultConfig {
         applicationId = "com.dark.tool_neuron"
-        minSdk = 31
+        // QA can build an older-Android test APK with -Ptn.qaMinSdk=29
+        // without lowering the production floor.
+        minSdk = (rootProject.findProperty("tn.qaMinSdk") as String?)?.toInt() ?: 31
         targetSdk = 37
         versionCode = (rootProject.findProperty("tn.versionCode") as String).toInt()
         versionName = rootProject.findProperty("tn.versionName") as String

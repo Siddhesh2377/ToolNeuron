@@ -1,5 +1,6 @@
 package com.dark.tool_neuron.ui.screens.credits
 
+import android.app.Activity
 import android.media.MediaPlayer
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
@@ -52,7 +53,7 @@ fun CreditsScreen(
     val density = LocalDensity.current
     val scrollState = rememberScrollState()
 
-    var durationMs by remember { mutableIntStateOf(0) }
+    var durationMs by remember { mutableIntStateOf(30_000) }
     var viewportPx by remember { mutableIntStateOf(0) }
 
     val hasExited = remember { mutableStateOf(false) }
@@ -71,9 +72,10 @@ fun CreditsScreen(
 
     DisposableEffect(player) {
         player?.let {
-            durationMs = it.duration.coerceAtLeast(20_000)
+            val audioMs = runCatching { it.duration }.getOrDefault(0)
+            if (audioMs > 0) durationMs = audioMs.coerceAtLeast(20_000)
             it.setOnCompletionListener { safeExit() }
-            it.start()
+            runCatching { it.start() }
         }
         onDispose {
             player?.let {
@@ -84,11 +86,17 @@ fun CreditsScreen(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
+    val activity = context as? Activity
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) {
-                player?.let { runCatching { if (it.isPlaying) it.pause() } }
-                safeExit()
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    player?.let { runCatching { if (it.isPlaying) it.pause() } }
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    if (activity?.isChangingConfigurations != true) safeExit()
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -199,8 +207,6 @@ fun CreditsScreen(
                 color = onSurfaceVariant.copy(alpha = 0.7f),
                 textAlign = TextAlign.Center,
             )
-
-            Spacer(Modifier.height(with(density) { viewportPx.toDp() }))
         }
     }
 }

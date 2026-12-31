@@ -331,6 +331,7 @@ private fun RuntimeCard(ui: ImageTaskUi, viewModel: ImageTaskViewModel) {
         RuntimePhase.READY_TO_INITIALIZE -> "Runtime — ready to initialize"
         RuntimePhase.INITIALIZING -> "Runtime — initializing"
         RuntimePhase.READY -> "Runtime — ready"
+        RuntimePhase.FAILED -> "Runtime — failed"
     }
     val description = when (ui.runtimePhase) {
         RuntimePhase.NEEDS_DOWNLOAD -> "One-time ~30 MB download. Required to run any image model."
@@ -343,6 +344,7 @@ private fun RuntimeCard(ui: ImageTaskUi, viewModel: ImageTaskViewModel) {
         RuntimePhase.READY_TO_INITIALIZE -> "Initializing automatically…"
         RuntimePhase.INITIALIZING -> ui.statusText.ifBlank { "Extracting native libs…" }
         RuntimePhase.READY -> "Image gen + upscale are ready."
+        RuntimePhase.FAILED -> ui.errorText ?: "Native runtime could not be initialized on this device."
     }
     StandardCard(
         title = title,
@@ -378,6 +380,14 @@ private fun RuntimeCard(ui: ImageTaskUi, viewModel: ImageTaskViewModel) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 RuntimePhase.READY -> Unit
+                RuntimePhase.FAILED -> {
+                    ActionTextButton(
+                        onClickListener = viewModel::initializeRuntime,
+                        icon = TnIcons.Refresh,
+                        text = "Retry initialization",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
     }
